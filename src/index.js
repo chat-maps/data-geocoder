@@ -155,7 +155,11 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     // (A town from the name index that's one of those, so called and in it: once, as the
     // place index has it, "Owen Sound · city · Ontario, Canada".)
     const inside = ([x, y], [w, s, e, n]) => x >= w && x <= e && y >= s && y <= n;
-    const found2 = poiSuggestions(named, main, near, limit).filter((s) => !s.settled || !kept.some((p) => loose(p.name) === loose(s.label) && inside(s.lngLat, p.bbox)));
+    // (A town or village named just as typed before what's called after it: Tobermory, not
+    // Tobermory Airport, which Wikidata knows better.)
+    const isTown = (s) => s.settled && loose(s.label) === loose(main);
+    const found1 = poiSuggestions(named, main, near, limit).filter((s) => !s.settled || !kept.some((p) => loose(p.name) === loose(s.label) && inside(s.lngLat, p.bbox)));
+    const found2 = [...found1.filter(isTown), ...found1.filter((s) => !isTown(s))];
     // (With none near, those further away: after the places, which are what's likelier meant.)
     const far = named.some((f) => f.far) ? found2 : [], pois = far.length ? [] : found2;
     const ps = kept.map(placeSuggestion);
@@ -228,11 +232,14 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
 
   // Each suggestion's town, from its id (`town`, left out of what's returned): last in
   // its second line, before its kind ("near King Street, Waterloo · cafe"); an address's,
-  // unless the address says one or it was looked for in one.
+  // unless the address says one or it was looked for in one. A town, village or part of
+  // one from the name index: what it is, then the town it's in, if another ("village";
+  // "neighbourhood · Waterloo"), as the place index's are.
   async function withTowns(list) {
     const names = await Promise.all(list.map((s) => index.townOf(s.town).catch(() => null)));
-    return list.map(({ town: _, away = "", where = "", kind = "", settled: __, ...s }, i) => {
+    return list.map(({ town: _, away = "", where = "", kind = "", settled = false, place = "", ...s }, i) => {
       const town = names[i]?.name || "";
+      if (s.type === "poi" && settled) return { ...s, detail: [place.replace(/_/g, " "), loose(town) !== loose(s.label) ? town : ""].filter(Boolean).join(" · ") };
       if (s.type === "address") return { ...s, detail: s.detail || town || away };
       if (s.type === "crossing") return { ...s, detail: town };
       if (s.type === "poi") return { ...s, detail: [where && town ? `${where}, ${town}` : where || town, kind].filter(Boolean).join(" · ") };
@@ -300,6 +307,8 @@ const nearestNamed = (features, pin) => {
 const townAt = (features, pin) => nearestNamed(features, pin)?.town;
 const placeSuggestion = (p) => ({ type: "place", label: p.name, detail: [p.kind?.replace(/_/g, " "), p.context].filter(Boolean).join(" · "), text: p.context ? `${p.name}, ${p.context.split(", ")[0]}` : p.name, lngLat: middle(p.bbox), bbox: p.bbox });
 
+// Whether a feature is a town or bigger, or a part of one, and which ({ settled, place }).
+const settledOf = (f) => (SETTLED.has(f?.properties.place) ? { settled: true, place: f.properties.place } : { settled: false });
 // Places by name: one per place, with where it is when it has no address ("near King
 // Street", worked out when the index was built).
 function poiSuggestions(features, typed, near, limit) {
@@ -315,5 +324,5 @@ function poiSuggestions(features, typed, near, limit) {
     }
     if (best) streets.set(`${p.lng},${p.lat}`, best.where);
   }
-  return suggestionLines(pins, streets).map((line, i) => ({ type: "poi", label: line.name, detail: line.detail, text: pins[i].label, lngLat: [pins[i].lng, pins[i].lat], town: townAt(features, pins[i]), where: line.where, kind: line.kind, settled: SETTLED.has(nearestNamed(features, pins[i])?.properties.place) }));
+  return suggestionLines(pins, streets).map((line, i) => ({ type: "poi", label: line.name, detail: line.detail, text: pins[i].label, lngLat: [pins[i].lng, pins[i].lat], town: townAt(features, pins[i]), where: line.where, kind: line.kind, ...settledOf(nearestNamed(features, pins[i])) }));
 }
