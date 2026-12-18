@@ -52,7 +52,8 @@ test("with nowhere to look, only places", async () => {
 });
 
 test("an address with its town said last, no comma, wherever the map is", async () => {
-  for (const text of ["827 fairfield victoria", "827 fairfield vic"]) {
+  // ("victor": not only the villages called just that.)
+  for (const text of ["827 fairfield victoria", "827 fairfield vic", "827 fairfield victor"]) {
     const s = await first(text);
     assert.deepEqual([s.label, s.detail], ["827 Fairfield Road", "Victoria, British Columbia, Canada"], text);
   }
