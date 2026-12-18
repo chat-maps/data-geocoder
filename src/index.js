@@ -74,10 +74,11 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     const addr = addressPrefix(main);
     if (addr) {
       if (!addr.street) return [];
-      const [fs, named] = await Promise.all([index.addresses(addr.number, addr.street, opts), index.like(main, opts)]);
-      const at = addressMatches(fs, { ...addr, prefix: true }).sort((a, b) => km(near, [a.lng, a.lat]) - km(near, [b.lng, b.lat]));
+      // "827 fairfield victoria": maybe a town said last, without a comma; there first.
+      const [inTowns, here, named] = await Promise.all([where ? [] : addressesInTown(addr), addressesIn(addr, opts), index.like(main, opts)]);
+      const at = [...inTowns, ...here.filter((a) => !inTowns.some((t) => sameSpot(t, a)))];
       const also = poiSuggestions(named, main, near, 2).filter((s) => !at.some((a) => a.label === s.label));
-      return [...at.slice(0, limit - also.length).map(addressSuggestion), ...also].slice(0, limit);
+      return [...at.slice(0, limit - also.length), ...also].slice(0, limit);
     }
 
     const cross = crossingIn(main);
@@ -102,6 +103,29 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     return [...exact, ...pois.slice(0, room - keep), ...rest.slice(0, keep)].slice(0, limit);
   }
 
+  // Addresses numbered as typed on a street starting as typed, in the box, nearest first.
+  async function addressesIn(addr, { bbox, near }, town = null) {
+    const fs = await index.addresses(addr.number, addr.street, { bbox, near });
+    return addressMatches(fs, { ...addr, prefix: true })
+      .sort((a, b) => km(near, [a.lng, a.lat]) - km(near, [b.lng, b.lat]))
+      .map((a) => addressSuggestion(a, town));
+  }
+  // The same, with the street's last word or two a town ("fairfield victoria", or as far
+  // as it's typed, "fairfield vic"): in each town or bigger so called (at most three),
+  // the likeliest first.
+  async function addressesInTown(addr) {
+    const words = addr.street.split(/\s+/);
+    const tries = [];
+    for (let k = Math.min(2, words.length - 1); k >= 1; k--) {
+      const said = words.slice(-k).join(" "), street = words.slice(0, -k).join(" ");
+      // (The last word may be the start of the town's name, still being typed: "vic".)
+      const fits = (p) => loose(p.name) === loose(said) || (k === 1 && [...said].length >= 3 && loose(p.name).startsWith(loose(said)));
+      tries.push(placesLike(said, null, 8).then((ps) => Promise.all(ps.filter((p) => SETTLED.has(p.kind) && fits(p)).slice(0, 3)
+        .map((p) => addressesIn({ number: addr.number, street }, { bbox: p.bbox, near: middle(p.bbox) }, p)))));
+    }
+    return (await Promise.all(tries)).flat(2);
+  }
+
   return {
     suggest,
     /** What's been read of the name index so far: { bytes, requests }. */
@@ -109,10 +133,13 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   };
 }
 
-const addressSuggestion = (a) => {
+// (`place`: the town it was looked for in, which it then says.)
+const addressSuggestion = (a, place = null) => {
   const [label, town = ""] = a.label.split(/, (?=[^,]+$)/);
-  return { type: "address", label, detail: town, text: a.label, lngLat: [a.lng, a.lat] };
+  const where = place ? [place.name, place.context].filter(Boolean).join(", ") : town;
+  return { type: "address", label, detail: where, text: place ? `${label}, ${place.name}` : a.label, lngLat: [a.lng, a.lat] };
 };
+const sameSpot = (a, b) => a.label === b.label && km(a.lngLat, b.lngLat) < 0.1;
 const crossingSuggestion = (c) => ({ type: "crossing", label: c.label, detail: "", text: c.label, lngLat: [c.lng, c.lat] });
 const placeSuggestion = (p) => ({ type: "place", label: p.name, detail: [p.kind?.replace(/_/g, " "), p.context].filter(Boolean).join(" · "), text: p.context ? `${p.name}, ${p.context.split(", ")[0]}` : p.name, lngLat: middle(p.bbox), bbox: p.bbox });
 

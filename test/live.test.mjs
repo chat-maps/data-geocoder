@@ -50,3 +50,10 @@ test("with nowhere to look, only places", async () => {
   const all = await geo.suggest("tim hortons", {});
   assert.ok(all.every((s) => s.type === "place"));
 });
+
+test("an address with its town said last, no comma, wherever the map is", async () => {
+  for (const text of ["827 fairfield victoria", "827 fairfield vic"]) {
+    const s = await first(text);
+    assert.deepEqual([s.label, s.detail], ["827 Fairfield Road", "Victoria, British Columbia, Canada"], text);
+  }
+});
