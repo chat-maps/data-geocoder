@@ -35,6 +35,8 @@ export const AREA_MAX = 4;
 // Reads of a file asked for together this near are made as one, the bytes between read
 // too (16 kB: with bench/typing.mjs, 10% fewer requests for 2% more bytes).
 export const GAP = 16384;
+// Blocks kept decoded (8 kB of rows each, before compression: a few MB).
+const PARSED = 512;
 /** An area's id (its place in the list of areas, base 36) as its keys start: "0a~". */
 export const areaKey = (i) => `${i.toString(36).padStart(2, "0")}~`;
 // The tag that says what a place is (the first of these it has).
@@ -280,6 +282,19 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
     for (const b of blocks) dictOf(t, b[1]).catch(() => {}); // (their dictionaries, read ahead too)
     return blocks;
   };
+  // A block's rows, kept once read: typing on reads the same blocks again, and decoding
+  // them again was most of a keystroke's time. (At most PARSED blocks: then afresh.)
+  const parsedRows = new Map();
+  const parsed = (t, block, fields, table, pre) => {
+    const key = `${table}|${block[1]}|${pre}`;
+    if (!parsedRows.has(key)) {
+      if (parsedRows.size >= PARSED) parsedRows.clear();
+      const p = rowsOf(t, block, fields, table, pre);
+      p.catch(() => parsedRows.delete(key));
+      parsedRows.set(key, p);
+    }
+    return parsedRows.get(key);
+  };
   // An area's id, given or the only one.
   const areaOf = (area) => {
     if (area !== undefined) return area;
@@ -304,9 +319,8 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
     const more = blocks.length > maxBlocks;
     if (more && !partial) return { rows: [], more };
     readRuns(t, blocks.slice(0, maxBlocks));
-    const rows = (await Promise.all(blocks.slice(0, maxBlocks).map((b) => rowsOf(t, b, fields, table, pre)))).flat().filter((r) => r.key.startsWith(whole));
-    for (const r of rows) r.key = r.key.slice(pre.length);
-    return { rows, more };
+    const rows = (await Promise.all(blocks.slice(0, maxBlocks).map((b) => parsed(t, b, fields, table, pre)))).flat().filter((r) => r.key.startsWith(whole));
+    return { rows: rows.map((r) => ({ ...r, key: r.key.slice(pre.length) })), more };
   }
   /** Reads ahead an area's pages for keys starting with `prefix`, if at most `maxPages` (a level). */
   async function warm(table, prefix, { area, maxPages = 8 } = {}) {

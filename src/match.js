@@ -173,7 +173,7 @@ export function namedPins(features, score = null) {
   const M = 0.0027; // ~300 m, in degrees of latitude
   const close = (a, b) => { const k = M / Math.cos((a[1] * Math.PI) / 180); return a[0] - k <= b[2] && b[0] - k <= a[2] && a[1] - M <= b[3] && b[1] - M <= a[3]; };
   const size = ([w, s, e, n]) => (e - w) * (n - s);
-  const places = [];
+  const places = [], byKey = new Map(), byAddr = new Map();
   // Points first, then the smallest areas: a place's pin goes on its most exact feature.
   const fs = features.filter((f) => f.geometry).map((f) => ({ f, box: boxOf(f.geometry) })).sort((a, b) => size(a.box) - size(b.box));
   for (const { f, box } of fs) {
@@ -187,11 +187,19 @@ export function namedPins(features, score = null) {
     const sort = p.natural || p.water || p.waterway ? "nature" : "made";
     // (At one address, only names one of which says the other: a campus and its rink are two, #351.)
     const alike = (a, b) => { const [m, n] = [looseName(a), looseName(b)]; return ` ${m} `.includes(` ${n} `) || ` ${n} `.includes(` ${m} `); };
-    const same = places.find((x) => x.sort === sort && close(x.box, box) && (x.key === key || (one.addr && x.parts.some((q) => q.addr === one.addr && alike(q.name, one.name)))));
+    // (Only those of its name or its address can be: looked up, not every place so far.)
+    const maybe = [...(byKey.get(key) || []), ...((one.addr && byAddr.get(one.addr)) || [])].sort((a, b) => a.i - b.i);
+    const same = maybe.find((x) => x.sort === sort && close(x.box, box) && (x.key === key || x.parts.some((q) => q.addr === one.addr && alike(q.name, one.name))));
     if (same) {
       same.parts.push(one);
       same.box = [Math.min(same.box[0], box[0]), Math.min(same.box[1], box[1]), Math.max(same.box[2], box[2]), Math.max(same.box[3], box[3])];
-    } else places.push({ key, sort, at: middle(f.geometry), box, parts: [one] });
+      if (one.addr && !(byAddr.get(one.addr) || []).includes(same)) byAddr.set(one.addr, [...(byAddr.get(one.addr) || []), same]);
+    } else {
+      const place = { i: places.length, key, sort, at: middle(f.geometry), box, parts: [one] };
+      places.push(place);
+      byKey.set(key, [...(byKey.get(key) || []), place]);
+      if (one.addr) byAddr.set(one.addr, [...(byAddr.get(one.addr) || []), place]);
+    }
   }
   const out = places.map(({ at, parts }) => {
     const byLength = [...parts].sort((a, b) => a.name.length - b.name.length);
@@ -218,7 +226,17 @@ export function pinLabelFor(props = {}) {
 
 const kmFrom = (c, pin) => Math.hypot((pin.lng - c[0]) * 111.32 * Math.cos((c[1] * Math.PI) / 180), (pin.lat - c[1]) * 110.54);
 // Names compared loosely: no accents, case or punctuation.
-const looseName = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// (Kept: the same names are compared over and over.)
+const loose = new Map();
+const looseName = (s) => {
+  const k = String(s ?? "");
+  let v = loose.get(k);
+  if (v === undefined) {
+    if (loose.size > 50000) loose.clear();
+    loose.set(k, (v = k.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()));
+  }
+  return v;
+};
 
 // What kinds of place people mean by name, roughly: worth more than a shop or a building.
 const KIND_WEIGHT = [
