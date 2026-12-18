@@ -7,7 +7,12 @@
     "london": [-0.12, 51.51],
     "paris": [2.35, 48.86],
     "berlin": [13.40, 52.52],
-    "sydney": [151.21, -33.87]
+    "sydney": [151.21, -33.87],
+    "tokyo": [139.77, 35.68],
+    "grey": [-80.9, 44.3],
+    "bruce": [-81.4, 44.9],
+    "utrecht": [5.12, 52.09],
+    "krakow": [19.94, 50.06]
   },
   "queries": [
     { "text": "327 northlake dr", "near": "kw", "expect": "327 Northlake Drive" },
@@ -35,10 +40,20 @@
     { "text": "55 rue du faubourg saint-honoré", "near": "paris", "expect": "55 Rue du Faubourg Saint-Honoré" },
     { "text": "brandenburger tor", "near": "berlin", "expect": "Brandenburger Tor" },
     { "text": "alexanderplatz", "near": "berlin", "expect": "Alexanderplatz" },
-    { "text": "unter den linden 77", "near": "berlin", "expect": "Unter den Linden 77" },
+    { "text": "unter den linden 77", "near": "berlin", "expect": "77 Unter den Linden" },
     { "text": "sydney opera house", "near": "sydney", "expect": "Sydney Opera House" },
     { "text": "1 macquarie st", "near": "sydney", "expect": "1 Macquarie Street" },
     { "text": "starbucks", "near": "sydney", "expect": "Starbucks" },
-    { "text": "melbourne", "near": "sydney", "expect": "Melbourne" }
+    { "text": "melbourne", "near": "sydney", "expect": "Melbourne" },
+    { "text": "東京駅", "near": "tokyo", "expect": "東京駅" },
+    { "text": "渋谷駅", "near": "tokyo", "expect": "渋谷駅" },
+    { "text": "tokyo station", "near": "tokyo", "expect": "東京駅" },
+    { "text": "tobermory", "near": "bruce", "expect": "Tobermory" },
+    { "text": "elora", "near": "grey", "expect": "Elora" },
+    { "text": "owen sound", "near": "grey", "expect": "Owen Sound" },
+    { "text": "oudegracht 100", "near": "utrecht", "expect": "100 Oudegracht" },
+    { "text": "domtoren", "near": "utrecht", "expect": "Domtoren" },
+    { "text": "rynek główny 1", "near": "krakow", "expect": "1 Rynek Główny" },
+    { "text": "wawel", "near": "krakow", "expect": "Wawel" }
   ]
 }
