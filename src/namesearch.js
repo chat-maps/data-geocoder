@@ -3,7 +3,7 @@
 // features js/core/pins.js picks among, as from js/core/data.js's queries, but read
 // from a block or two of the index instead of every tile of the area. Each area of the
 // index the map's box touches (js/goblin/names.js areasFor) is searched, side by side.
-import { openNames, nameFeature, addressFeature, cellsOf, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
+import { openNames, nameFeature, addressFeature, streetAddresses, cellsOf, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
 import { norm } from "./normalize.js";
 
 // Whether a feature from the index is in the box, by its point (a square's middle).
@@ -24,6 +24,8 @@ export function nameSearch(base, options) {
   return {
     /** What's read so far: { bytes, requests }. */
     traffic: async () => (await open()).traffic,
+    /** A town by its id (a feature's `town`): { name, place, lngLat }, or null. */
+    townOf: async (id) => (id ? (await open()).townOf(id) : null),
     /** Places to suggest for "pin <typed>" (js/core/pins.js nameSuggestions picks among
      *  them): in a town or a city, every place of the area whose name has a word starting
      *  so (from the local table, by its map cells), so that typing on never finds more; in
@@ -110,9 +112,9 @@ export function nameSearch(base, options) {
         const fit = [[ab, `${r.a} & ${r.b}`], [ba, `${r.b} & ${r.a}`]].filter(([[x, y]]) => x >= 0 && y >= 0).sort((m, n) => n[0][0] + n[0][1] - (m[0][0] + m[0][1]))[0];
         if (!fit) continue;
         const score = fit[0][0] + fit[0][1], at = `${r.x},${r.y}`;
-        if (!byPoint.has(at) || byPoint.get(at).score < score) byPoint.set(at, { score, name: fit[1], x: +r.x / 1e5, y: +r.y / 1e5 });
+        if (!byPoint.has(at) || byPoint.get(at).score < score) byPoint.set(at, { score, name: fit[1], x: +r.x / 1e5, y: +r.y / 1e5, town: r.town });
       }
-      let found = [...byPoint.values()].map((c) => ({ type: "Feature", properties: { name: c.name }, score: c.score, geometry: { type: "Point", coordinates: [c.x, c.y] } })).filter((f) => within(f, bbox));
+      let found = [...byPoint.values()].map((c) => ({ type: "Feature", properties: { name: c.name }, score: c.score, ...(c.town ? { town: c.town } : {}), geometry: { type: "Point", coordinates: [c.x, c.y] } })).filter((f) => within(f, bbox));
       if (best) { const top = Math.max(...found.map((f) => f.score)); found = found.filter((f) => f.score === top); }
       return found;
     },
@@ -130,6 +132,27 @@ export function nameSearch(base, options) {
       const found = inBox(await inCells(ix, first, "addrcell", said));
       if (found.length >= ENOUGH || !rest.length) return found;
       return [...found, ...inBox(await inCells(ix, rest, "addrcell", said))];
+    },
+    /** Places numbered `number` on a street starting as `street` does, typed street first
+     *  ("oudegracht 100"): from the addrst table, a row per street of a map cell with all
+     *  its numbers, those of the cells round `near` (and of the box's others only if they
+     *  have too few). A street as typed, else (its short forms: "queen st w", Queen Street
+     *  West) every street of its first word; js/core/pins.js addressMatches tells the rest.
+     *  None for an index with no addrst, or a box too big. */
+    async streets(street, number, { bbox, near }) {
+      const s = plainStreet(street || ""), word = s.split(" ")[0];
+      const ix = await open();
+      const cells = ix.index.tables.addrst && word ? addressCells(ix, bbox, near) : null;
+      if (!cells) return [];
+      const inBox = (rows) => rows.flatMap((r) => streetAddresses(r, number)).map(addressFeature).filter((f) => within(f, bbox));
+      const look = async (cs) => {
+        const found = inBox(await inCells(ix, cs, "addrst", s));
+        return found.length || s === word ? found : inBox(await inCells(ix, cs, "addrst", `${word} `));
+      };
+      const [first, rest] = nearFirst(cells, near);
+      const found = await look(first);
+      if (found.length >= ENOUGH || !rest.length) return found;
+      return [...found, ...(await look(rest))];
     },
     /** Places numbered `number` on a street starting as `street` does (by its first
      *  letter: js/core/pins.js addressMatches tells the rest), for "pin 35 dekay": those of

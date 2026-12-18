@@ -6,7 +6,7 @@
 // search box can complete what's typed.
 import { nameSearch } from "./namesearch.js";
 import { searchPlaces, PLACES } from "./places.js";
-import { addressPrefix, addressMatches, crossingIn, crossingPins, nameSuggestions, suggestionLines } from "./match.js";
+import { addressPrefix, addressMatches, crossingIn, crossingPins, nameSuggestions, streetFirst, suggestionLines } from "./match.js";
 
 export { searchPlaces, PLACES };
 
@@ -40,7 +40,9 @@ const KNOWN = 58, LOCAL_KNOWN = 50, STARTS_KM = 1000;
  * @typedef {object} Suggestion
  * @property {"address"|"crossing"|"poi"|"place"} type
  * @property {string} label   what it's called ("327 Northlake Drive", "Tim Hortons")
- * @property {string} detail  what tells it apart ("Waterloo", "near King Street · cafe", "city · Ontario, Canada")
+ * @property {string} detail  what tells it apart: for one from the name index, its town last before
+ *   its kind, where the index says ("Waterloo", "near King Street, Waterloo · cafe"); for a
+ *   place, its kind and where it is ("city · Ontario, Canada")
  * @property {string} text    what to put in the box to pick it
  * @property {[number, number]} lngLat
  * @property {number[]} [bbox]  a place's box [w, s, e, n]
@@ -65,7 +67,10 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
    * @param {{ near?: [number, number], bbox?: number[], limit?: number }} [opts]
    * @returns {Promise<Suggestion[]>}
    */
-  async function suggest(text, { near = null, bbox = null, limit = 8 } = {}) {
+  async function suggest(text, opts) {
+    return withTowns(await find(text, opts));
+  }
+  async function find(text, { near = null, bbox = null, limit = 8 } = {}) {
     let main = String(text ?? "").trim();
     if (!main) return [];
     // "…, waterloo": where to look.
@@ -109,13 +114,24 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       if (!at.length && !where) at = nearestFirst(addressMatches(await index.anywhere(addr.number, addr.street), { ...addr, prefix: true }), near).map((a) => addressSuggestion(a, null, near));
       // None in the town said, as far as it's typed ("…, wat": Waterford, say): as if it
       // weren't said, till it's typed far enough to be the right one.
-      if (!at.length && where) return suggest(main, { ...asked, limit });
+      if (!at.length && where) return find(main, { ...asked, limit });
       // Still none, and the street in more than one word: maybe its last is a town being
       // typed ("827 fairfield v"): those without it, until the town is found.
       const words = addr.street.split(/\s+/);
-      if (!at.length && words.length > 1) return suggest([addr.number, ...words.slice(0, -1)].join(" "), { near, bbox, limit });
+      if (!at.length && words.length > 1) return find([addr.number, ...words.slice(0, -1)].join(" "), { near, bbox, limit });
       const also = poiSuggestions(named, main, near, 2).filter((s) => !at.some((a) => a.label === s.label));
       return [...at.slice(0, limit - also.length), ...also].slice(0, limit);
+    }
+    // Street first ("oudegracht 100"): those round `near`, if any; then, as for any
+    // name, what's so called ("route 66").
+    const back = !addr && streetFirst(main);
+    if (back) {
+      const [fs, named] = await Promise.all([index.streets(back.street, back.number, opts), index.like(main, opts)]);
+      const at = nearestFirst(addressMatches(fs, { ...back, prefix: true }), near).map((a) => addressSuggestion(a));
+      if (at.length) {
+        const also = poiSuggestions(named, main, near, 2).filter((s) => !at.some((a) => a.label === s.label));
+        return [...at.slice(0, limit - also.length), ...also].slice(0, limit);
+      }
     }
 
     const cross = crossingIn(main);
@@ -123,7 +139,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       const [at, named] = await Promise.all([index.crossings(cross.a, cross.b, opts), index.like(main, opts)]);
       if (at.length) {
         const also = poiSuggestions(named, main, near, 2);
-        return [...crossingPins(at, near, limit - also.length).map(crossingSuggestion), ...also].slice(0, limit);
+        return [...crossingPins(at, near, limit - also.length).map((c) => crossingSuggestion(c, townAt(at, c))), ...also].slice(0, limit);
       }
     }
 
@@ -177,6 +193,20 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     return (await Promise.all(tries)).flat(2);
   }
 
+  // Each suggestion's town, from its id (`town`, left out of what's returned): last in
+  // its second line, before its kind ("near King Street, Waterloo · cafe"); an address's,
+  // unless the address says one or it was looked for in one.
+  async function withTowns(list) {
+    const names = await Promise.all(list.map((s) => index.townOf(s.town).catch(() => null)));
+    return list.map(({ town: _, away = "", where = "", kind = "", ...s }, i) => {
+      const town = names[i]?.name || "";
+      if (s.type === "address") return { ...s, detail: s.detail || town || away };
+      if (s.type === "crossing") return { ...s, detail: town };
+      if (s.type === "poi") return { ...s, detail: [where && town ? `${where}, ${town}` : where || town, kind].filter(Boolean).join(" · ") };
+      return s;
+    });
+  }
+
   return {
     suggest,
     /** What's been read of the name index so far: { bytes, requests }. */
@@ -185,16 +215,28 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
 }
 
 const nearestFirst = (as, near) => as.sort((a, b) => km(near, [a.lng, a.lat]) - km(near, [b.lng, b.lat]));
-// (`place`: the town it was looked for in, which it then says. `from`: with no town,
-// how far it is from there.)
+// (`place`: the town it was looked for in, which it then says; else the town its address
+// says. `town` and `away`: for withTowns, which says the index's town, else how far it is
+// from `from`.)
 const addressSuggestion = (a, place = null, from = null) => {
   const [label, town = ""] = a.label.split(/, (?=[^,]+$)/);
   const away = from ? `${Math.round(km(from, [a.lng, a.lat])).toLocaleString("en")} km away` : "";
-  const where = place ? [place.name, place.context].filter(Boolean).join(", ") : town || away;
-  return { type: "address", label, detail: where, text: place ? `${label}, ${place.name}` : a.label, lngLat: [a.lng, a.lat] };
+  const where = place ? [place.name, place.context].filter(Boolean).join(", ") : town || a.city || "";
+  return { type: "address", label, detail: where, text: place ? `${label}, ${place.name}` : a.label, lngLat: [a.lng, a.lat], town: a.town, away };
 };
 const sameSpot = (a, b) => a.label === b.label && km(a.lngLat, b.lngLat) < 0.1;
-const crossingSuggestion = (c) => ({ type: "crossing", label: c.label, detail: "", text: c.label, lngLat: [c.lng, c.lat] });
+const crossingSuggestion = (c, town) => ({ type: "crossing", label: c.label, detail: "", text: c.label, lngLat: [c.lng, c.lat], town });
+// The town of the feature of a pin's name nearest it (namedPins makes one pin of several).
+const townAt = (features, pin) => {
+  let best = null, bestD = Infinity;
+  for (const f of features) {
+    if (f.properties.name !== pin.label && f.properties.alt_name !== pin.label) continue;
+    const [x, y] = f.point || f.geometry.coordinates;
+    const d = Math.hypot(x - pin.lng, y - pin.lat);
+    if (d < bestD) (best = f), (bestD = d);
+  }
+  return best?.town;
+};
 const placeSuggestion = (p) => ({ type: "place", label: p.name, detail: [p.kind?.replace(/_/g, " "), p.context].filter(Boolean).join(" · "), text: p.context ? `${p.name}, ${p.context.split(", ")[0]}` : p.name, lngLat: middle(p.bbox), bbox: p.bbox });
 
 // Places by name: one per place, with where it is when it has no address ("near King
@@ -212,5 +254,5 @@ function poiSuggestions(features, typed, near, limit) {
     }
     if (best) streets.set(`${p.lng},${p.lat}`, best.where);
   }
-  return suggestionLines(pins, streets).map((line, i) => ({ type: "poi", label: line.name, detail: line.detail, text: pins[i].label, lngLat: [pins[i].lng, pins[i].lat] }));
+  return suggestionLines(pins, streets).map((line, i) => ({ type: "poi", label: line.name, detail: line.detail, text: pins[i].label, lngLat: [pins[i].lng, pins[i].lat], town: townAt(features, pins[i]), where: line.where, kind: line.kind }));
 }

@@ -23,7 +23,7 @@
 //         times worth reading.
 // --trace: (with --fast) each keystroke's reads, time and top three.
 // --typos P: a slip, a key beside the right one, then backspace, with chance P a key.
-import { readFile, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { brotliCompressSync, gzipSync, constants as zlib } from "node:zlib";
 import { openGeocoder, NAMES } from "../src/index.js";
@@ -85,14 +85,26 @@ const wire = (body, enc) => enc === "br" ? brotliCompressSync(Buffer.from(body),
 // The network, with a browser's cache: a read of a URL and range already read is free,
 // unless the file says not to keep it, or the read not to use what's kept (no-cache:
 // the place index's pointer), when it's asked again (a request, but no body: unchanged).
-const fileFetch = (u) => readFile(new URL(u)).then((b) => new Response(b));
+// (A local build, --names file:///…: by range as from a server, and counted as if from one.)
+const fileFetch = async (u, init) => {
+  const url = new URL(u);
+  url.search = "";
+  const m = /bytes=(\d+)-(\d+)/.exec(init?.headers?.Range ?? init?.headers?.range ?? "");
+  if (!m) return new Response(await readFile(url));
+  const fh = await open(url);
+  try {
+    const length = +m[2] - +m[1] + 1, buf = Buffer.alloc(length);
+    const { bytesRead } = await fh.read(buf, 0, length, +m[1]);
+    return new Response(buf.subarray(0, bytesRead), { status: 206 });
+  } finally { await fh.close(); }
+};
 function network() {
   const seen = new Map();
   const n = { requests: 0, bytes: 0, ms: 0 };
   const fetchFn = async (u, init) => {
     u = String(u);
-    if (u.startsWith("file:")) return fileFetch(u);
     const range = init?.headers?.Range ?? init?.headers?.range ?? "";
+    if (u.startsWith("file:") && u.endsWith(".wasm")) return fileFetch(u); // (the zstd decoder, beside src/names.js: not counted)
     const key = `${u} ${range}`;
     if (seen.has(key) && (seen.get(key).ask || init?.cache === "no-cache")) {
       const { body, status, headers } = await seen.get(key);
@@ -102,7 +114,7 @@ function network() {
     if (!seen.has(key)) {
       const p = (async () => {
         const t0 = performance.now();
-        const r = await fetch(u, init);
+        const r = u.startsWith("file:") ? await fileFetch(u, init) : await fetch(u, init);
         const body = await r.arrayBuffer();
         n.requests++; n.bytes += wire(body, r.headers.get("content-encoding")); n.ms += performance.now() - t0;
         if (/no-cache|no-store/.test(r.headers.get("cache-control") || "")) p.ask = true;

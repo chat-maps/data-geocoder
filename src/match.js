@@ -73,6 +73,16 @@ export function addressPrefix(text) {
   return m ? { number: m[1].toLowerCase(), street: (m[2] || "").trim() } : null;
 }
 
+/**
+ * An address typed street first, as much of Europe writes them ("oudegracht 100",
+ * "unter den linden 77", "rynek główny 1"): { number, street }, or null. The street has a
+ * letter in it, and isn't two streets said to meet ("king & 7").
+ */
+export function streetFirst(text) {
+  const m = /^\s*([^,&/]*\p{L}[^,&/]*?)\s+(\d+[a-z]?)\s*$/iu.exec(String(text));
+  return m && !/\s(?:and|at)\s/i.test(` ${m[1]} `) ? { number: m[2].toLowerCase(), street: m[1].trim() } : null;
+}
+
 // Without case, accents or punctuation, but unabbreviated ("dekay stre…").
 const plain = (s) => ` ${String(s).normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/['’`]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `;
 
@@ -135,7 +145,8 @@ export function addressMatches(features, { number, street, prefix = false }) {
     const [lng, lat] = middle(f.geometry);
     // The number asked for, as OSM writes it (one of a list: "404,406,408").
     const n = String(p["addr:housenumber"]).split(/\s*[,;]\s*/).find((x) => x.toLowerCase().replace(/\s+/g, "") === number) || number.toUpperCase();
-    return { label: `${n} ${p["addr:street"]}${showTown && town ? `, ${town}` : ""}`, lng: round6(lng), lat: round6(lat) };
+    // (`city`: the town its address says; `town`: the index's, by where it is.)
+    return { label: `${n} ${p["addr:street"]}${showTown && town ? `, ${town}` : ""}`, lng: round6(lng), lat: round6(lat), ...(p["addr:city"] ? { city: p["addr:city"] } : {}), ...(f.town ? { town: f.town } : {}) };
   }).sort((a, b) => a.label.localeCompare(b.label));
 }
 
@@ -335,20 +346,21 @@ export function nameSuggestions(features, typed, limit = 8, { near = null } = {}
  * `area`: withAreaPlaces).
  * @param {{label: string, offer?: string, lng?: number, lat?: number}[]} items
  * @param {Map<string, string>} [streets]
- * @returns {{name: string, detail: string, street: boolean}[]}
+ * (`where` and `kind`: the detail's parts.)
+ * @returns {{name: string, detail: string, street: boolean, where: string, kind: string}[]}
  */
 export function suggestionLines(items, streets = new Map()) {
   return items.map(({ label, offer, lng, lat, area, also }) => {
     // Found by another of its names: that too ("Break (Egg Fountain)").
     const named = (n) => (also ? `${n} (${also})` : n);
-    if (!offer || !offer.startsWith(label)) return { name: named(offer || label), detail: "", street: false };
+    if (!offer || !offer.startsWith(label)) return { name: named(offer || label), detail: "", street: false, where: "", kind: "" };
     let rest = offer.slice(label.length);
     const kind = / \(([^()]+)\)$/.exec(rest);
     if (kind) rest = rest.slice(0, kind.index);
     const addr = rest.replace(/^,\s*/, "");
     const street = !addr && typeof lng === "number" && !area;
     const where = addr || (street && streets.get(`${lng},${lat}`)) || "";
-    return { name: named(label), detail: [where, kind?.[1]].filter(Boolean).join(" · "), street };
+    return { name: named(label), detail: [where, kind?.[1]].filter(Boolean).join(" · "), street, where, kind: kind?.[1] || "" };
   });
 }
 
