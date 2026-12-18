@@ -82,3 +82,10 @@ test("something all the way while an address is typed, from far away if need be"
   for (const text of ["327 northlake drive, w", "327 northlake drive, wat"]) assert.equal((await first(text, { near: [-123.37, 48.43] })).label, "327 Northlake Drive", text);
   assert.equal((await first("350 5th ave", { near: [-73.98, 40.75] })).label, "350 5th Avenue");
 });
+
+test("an address found near reads nothing of the place index", async () => {
+  const places = [];
+  const g = openGeocoder({ fetch: (u, init) => (String(u).includes("/site/places/") && places.push(String(u)), fetchFn(u, init)) });
+  assert.equal((await g.suggest("327 northlake dr", { near: KW }))[0].label, "327 Northlake Drive");
+  assert.deepEqual(places, []);
+});

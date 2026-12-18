@@ -16,6 +16,7 @@
 // --fast: don't wait between keys; ask for each keystroke's suggestions only once the
 //         last's came. Quicker, and its requests and bytes are about the same, but no
 //         times worth reading.
+// --trace: (with --fast) each keystroke's reads, time and top three.
 // --typos P: a slip, a key beside the right one, then backspace, with chance P a key.
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
@@ -32,6 +33,7 @@ const { values: opt } = parseArgs({
     warm: { type: "boolean", default: false },
     fast: { type: "boolean", default: false },
     only: { type: "string" },
+    trace: { type: "boolean", default: false },
     json: { type: "string" },
   },
 });
@@ -131,7 +133,12 @@ for (const q of queries) {
   const shown = [];
   const t0 = performance.now();
   if (opt.fast) {
-    for (const k of asks) shown.push({ box: k.box, items: (last = await geo.suggest(k.box, { near })) });
+    for (const k of asks) {
+      const n0 = { ...net.n }, t1 = performance.now();
+      last = await geo.suggest(k.box, { near });
+      shown.push({ box: k.box, items: last });
+      if (opt.trace) console.log(`  ${JSON.stringify(k.box).padEnd(34)} ${String(net.n.requests - n0.requests).padStart(3)} req ${((net.n.bytes - n0.bytes) / 1e3).toFixed(0).padStart(5)} kB ${(performance.now() - t1).toFixed(0).padStart(5)} ms | ${last.slice(0, 3).map((s) => `${s.label} ‹${s.detail}›`).join(" · ") || "(nothing)"}`);
+    }
   } else {
     let pending = [], asked = 0;
     for (const k of asks) {
