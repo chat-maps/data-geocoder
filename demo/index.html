@@ -17,9 +17,14 @@
   <input id="q" type="search" placeholder="An address, a place, or two streets" autocomplete="off" spellcheck="false" aria-label="Search">
   <p class="examples">Try <a href="#q=327 northlake dr">327 northlake dr</a>, <a href="#q=egg fountain">egg fountain</a>, <a href="#q=tim hortons">tim hortons</a>, <a href="#q=king %26 university">king &amp; university</a>, <a href="#q=bc">bc</a>.</p>
   <ol id="results"></ol>
-  <p id="stats"></p>
 </aside>
 <main id="map"></main>
+<footer id="log">
+  <table>
+    <thead><tr><th>Requests</th><th>Read</th><th>Took</th><th>Call</th></tr></thead>
+    <tbody id="calls"></tbody>
+  </table>
+</footer>
 <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
 <script type="module" src="demo.js"></script>
 </body>

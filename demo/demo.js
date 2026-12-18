@@ -1,14 +1,26 @@
+// The demo page: suggestions as you type, near the middle of the map, and a log of
+// each call with what it read. It reads the library from the repo's src/, as laid out
+// on Pages (see .github/workflows/pages.yml) and on any branch, through raw.githack.com.
 import { openGeocoder } from "../src/index.js";
 
-const geo = openGeocoder();
+// Every request the library makes goes through this fetch, both indexes', so the log
+// can say how many it made and how much they read.
+let requests = 0, bytes = 0;
+async function counted(url, init) {
+  const res = await fetch(url, init);
+  requests++;
+  bytes += Number(res.headers.get("content-length")) || 0;
+  return res;
+}
+const geo = openGeocoder({ fetch: counted });
 const $ = (id) => document.getElementById(id);
-const input = $("q"), list = $("results"), stats = $("stats");
+const input = $("q"), list = $("results");
 const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/positron", center: [-80.52, 43.46], zoom: 12 });
 map.addControl(new maplibregl.NavigationControl(), "top-right");
 const marker = new maplibregl.Marker({ color: "#2563eb" });
 
 let shown = [], sel = -1, asked = 0;
-const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+const el = (tag, cls, text, kids = []) => { const e = Object.assign(document.createElement(tag), { className: cls, textContent: text ?? "" }); e.append(...kids); return e; };
 
 function show(items) {
   shown = items;
@@ -30,24 +42,36 @@ function pick(s) {
   else map.flyTo({ center: s.lngLat, zoom: Math.max(map.getZoom(), 16) });
 }
 
-// Within the map's view when it's a city or so; else round its middle.
-const where = () => {
-  const b = map.getBounds(), near = map.getCenter().toArray();
-  return map.getZoom() >= 11 ? { near, bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] } : { near };
-};
+// Round the map's middle (the library looks about 20 km round it).
+const where = () => ({ near: map.getCenter().toArray() });
+
+// One call, logged at the bottom with what it cost, newest first, and what it found
+// as a comment after it.
+const round = (x) => Number(x.toFixed(3));
+const note = (items) => (items.length ? `${items.length} ${items.length === 1 ? "suggestion" : "suggestions"}: ${items.slice(0, 3).map((s) => `${s.label} (${s.type})`).join(", ")}${items.length > 3 ? ", …" : ""}` : "nothing");
+function logCall(code, n, kb, ms, comment) {
+  $("calls").prepend(el("tr", "", "", [
+    el("td", "", n ? String(n) : "0 (already read)"),
+    el("td", "", `${kb.toFixed(1)} KB`),
+    el("td", "", `${ms} ms`),
+    el("td", "", code, [el("span", "comment", `  // ${comment}`)]),
+  ]));
+  while ($("calls").rows.length > 50) $("calls").lastChild.remove();
+}
 
 let timer;
 async function suggest() {
   const text = input.value, n = ++asked, t0 = performance.now();
-  const before = await geo.traffic();
+  const [r0, b0] = [requests, bytes];
+  const at = where();
+  const args = `{ near: [${at.near.map(round)}] }`;
+  const code = `await geo.suggest(${JSON.stringify(text)}, ${args})`;
   try {
-    const items = await geo.suggest(text, where());
-    if (n !== asked) return; // typed on meanwhile
-    show(items);
-    const after = await geo.traffic();
-    stats.textContent = `${items.length} suggestions in ${Math.round(performance.now() - t0)} ms; name index: ${Math.round((after.bytes - before.bytes) / 1e3)} kB in ${after.requests - before.requests} requests (${Math.round(after.bytes / 1e3)} kB so far)`;
+    const items = await geo.suggest(text, at);
+    logCall(code, requests - r0, (bytes - b0) / 1024, Math.round(performance.now() - t0), note(items));
+    if (n === asked) show(items); // (else typed on meanwhile)
   } catch (err) {
-    if (n === asked) stats.textContent = `error: ${err.message}`;
+    logCall(code, requests - r0, (bytes - b0) / 1024, Math.round(performance.now() - t0), `error: ${err.message}`);
   }
 }
 input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(suggest, 60); });
