@@ -15,13 +15,17 @@ const e5 = (v) => String(Math.round(v * 1e5));
 // A place's x and y from its cell's corner, in the rows' units (1e-5°).
 const fromCorner = (p) => { const [cx, cy] = cellCorner(cell(p)); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
 
-const DEKAY = [-80.4985, 43.457], EGG = [-80.5421, 43.4711];
+const DEKAY = [-80.4985, 43.457], EGG = [-80.5421, 43.4711], TOBERMORY = [-81.6648, 45.2551];
+// A tiers row's key: its z6 cell's, under its z4 parent, by the first 4 letters of its key.
+const z6 = `6/${cellOf(TOBERMORY, 6)}`, [, x6, y6] = z6.split("/").map(Number);
+const tierCorner = (p) => { const [cx, cy] = cellCorner(z6); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
 // Each table's rows: [key, ...fields], as tools/goblin-rs writes them (sorted, below).
 const TABLES = {
   towns: [["0", "Kitchener", "city", e5(KITCHENER[0]), e5(KITCHENER[1])], ["1", "Waterloo", "city", "-8052040", "4346430"]],
   addr: [["00~35 dekay street", "", "", "", e5(DEKAY[0]), e5(DEKAY[1]), "0"]],
   addrcell: [[`00~${cell(DEKAY)}|35 dekay street`, "", "", "", ...fromCorner(DEKAY), "0"]],
   addrst: [[`00~${cell(DEKAY)}|dekay street`, "", "0", `33,${fromCorner(DEKAY).map((v) => +v - 30).join(",")} 35,${fromCorner(DEKAY).join(",")}`]],
+  tiers: [[`4/${x6 >> 2}/${y6 >> 2}|tobe|${z6}`, "Tobermory", "", "place=village", String(2 | (45 << 2)), "0", "", "", ...tierCorner(TOBERMORY), ""]],
   local: [[`00~${cell(EGG)}|egg fountain`, "Egg Fountain", "", "amenity=fountain", "2", "0", "", "near Path 2 East", ...fromCorner(EGG), "1"]],
 };
 
@@ -85,4 +89,13 @@ test("a place by name says its town after where it is, before its kind", async (
   const [first] = await geocoder().suggest("egg fou", { near: KITCHENER });
   assert.equal(first?.label, "Egg Fountain");
   assert.equal(first.detail, "near Path 2 East, Waterloo");
+});
+
+test("a place 230 km off, with none so called nearer: from the tiers table", async () => {
+  const geo = geocoder();
+  const [first] = await geo.suggest("tobermory", { near: KITCHENER });
+  assert.equal(first?.label, "Tobermory");
+  assert.ok(Math.abs(first.lngLat[0] - TOBERMORY[0]) < 1e-4 && Math.abs(first.lngLat[1] - TOBERMORY[1]) < 1e-4, String(first.lngLat));
+  // (Not for what's in the box: "egg fou" is the fountain's, and the box's alone.)
+  assert.deepEqual((await geo.suggest("egg fou", { near: KITCHENER })).map((s) => s.label), ["Egg Fountain"]);
 });

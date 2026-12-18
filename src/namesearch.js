@@ -3,7 +3,7 @@
 // features js/core/pins.js picks among, as from js/core/data.js's queries, but read
 // from a block or two of the index instead of every tile of the area. Each area of the
 // index the map's box touches (js/goblin/names.js areasFor) is searched, side by side.
-import { openNames, nameFeature, addressFeature, streetAddresses, cellsOf, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
+import { openNames, nameFeature, addressFeature, streetAddresses, cellsOf, cellOf, likeliest, tierKeys, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
 import { norm } from "./normalize.js";
 
 // Whether a feature from the index is in the box, by its point (a square's middle).
@@ -21,6 +21,21 @@ export function nameSearch(base, options) {
     const ix = await open();
     return (await Promise.all(ix.areasFor(bbox, near).map((id) => fn(ix, id)))).flat();
   };
+  // The tiers table's likeliest starting as `q` round `near`: of its cell at each of
+  // AROUND_ZOOMS and that cell's siblings; at the finest, of its 3 by 3 cells' siblings (a
+  // place just over the edge of its siblings' is as near: Tobermory, from the peninsula's
+  // south). None without a tiers table.
+  const around = async (q, near) => {
+    const ix = await open();
+    if (!ix.index.tables.tiers) return [];
+    const ring = (z) => {
+      const [x, y] = cellOf(near, z).split("/").map(Number), out = [];
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) out.push(`${z}/${x + dx}/${y + dy}`);
+      return out;
+    };
+    const rows = (await Promise.all(AROUND_ZOOMS.map((z, i) => likeliest(ix, i ? [`${z}/${cellOf(near, z)}`] : ring(z), q, { kin: true })))).flat();
+    return [...new Set(rows)].filter((r) => +r.flags & 2 && nameKeysStartingWith(r, q)).map(nameFeature);
+  };
   return {
     /** What's read so far: { bytes, requests }. */
     traffic: async () => (await open()).traffic,
@@ -31,12 +46,14 @@ export function nameSearch(base, options) {
      *  so (from the local table, by its map cells), so that typing on never finds more; in
      *  a bigger area, or a cell with too many to read, the likeliest (the top table). From two
    *  letters ("td"); at two, none if there are too many to read (the top table's are by three). */
-    async like(typed, { bbox, near }) {
+    async like(typed, { bbox, near, far = false }) {
       const q = norm(typed).trim();
       const n = [...q].length;
       if (n < 2) return [];
+      let tiers = null;
       const rows = await inAreas(bbox, near, async (ix, id) => {
-        const top = async () => (await Promise.all(cellsOf(bbox, near).map((c) => ix.search("top", `${c}|${[...q].slice(0, 3).join("")}`, { area: id })))).flatMap((r) => r.rows).filter((x) => nameKeysStartingWith(x, q));
+        // (The tiers table's, every area's as one, read once for all of them.)
+        const top = async () => (ix.index.tables.tiers ? (tiers ||= likeliest(ix, cellsOf(bbox, near), q)) : likeliest(ix, cellsOf(bbox, near), q, { area: id })).then((rows) => rows.filter((x) => nameKeysStartingWith(x, q)));
         const cells = localCells(ix, bbox, near);
         if (cells) {
           // The cells near `near` first; the rest of the box's only if they have too few.
@@ -52,7 +69,14 @@ export function nameSearch(base, options) {
         const [all, likely] = await Promise.all([ix.search("names", q, { area: id }), n === 3 ? top() : null]);
         return !all.more ? all.rows : n < 3 ? [] : likely || (await top());
       });
-      return rows.filter((r) => +r.flags & 2).map(nameFeature).filter((f) => within(f, bbox));
+      const here = [...new Set(rows)].filter((r) => +r.flags & 2).map(nameFeature).filter((f) => within(f, bbox));
+      // With `far`: none in the box, and four letters typed (not a slip, "kiy"), the
+      // likeliest further away too
+      // (the tiers table's, round `near` at each of AROUND_ZOOMS: a town 50 km off,
+      // "tobermory"; a city's station across the planet, "wien hauptbahnhof").
+      if (!far || here.length || n < FAR_LETTERS || !near) return here;
+      // (Each said to be from further away: `far`.)
+      return (await around(q, near)).filter((f) => !within(f, bbox)).map((f) => ({ ...f, far: true }));
     },
     /** Reads ahead what like() will want, while "pin <typed>" is short of 3 letters: the
      *  pages for it, and at two letters every place of the area's cells starting so (if not
@@ -63,7 +87,7 @@ export function nameSearch(base, options) {
       if (n >= 3) return;
       await inAreas(bbox, near, async (ix, area) => {
         const cells = localCells(ix, bbox, near);
-        if (!cells) return void (n && (await Promise.all([ix.warm("names", q, { area }), ...cellsOf(bbox, near).map((c) => ix.warm("top", `${c}|${q}`, { area, maxPages: 2 }))])));
+        if (!cells) return void (n && (await Promise.all([ix.warm("names", q, { area }), ...(ix.index.tables.tiers ? tierKeys(cellsOf(bbox, near), q).map((k) => ix.warm("tiers", k, { area: "", maxPages: 2 })) : cellsOf(bbox, near).map((c) => ix.warm("top", `${c}|${q}`, { area, maxPages: 2 })))])));
         if (n === 2) await Promise.all(cells.map((c) => ix.search("local", `${c}|${q}`, { area, maxBlocks: LOCAL_BLOCKS })));
         else await Promise.all(cells.map((c) => ix.warm("local", `${c}|${q}`, { area, maxPages: 64 })));
       });
@@ -182,6 +206,10 @@ export function nameSearch(base, options) {
 }
 
 const ANYWHERE_BLOCKS = 4;
+// None found in the box, with this much typed: those further away (like()), from the tiers
+// table's cells round `near` at these zooms (z8: within about 300 km; z6, 1,200; z4, 5,000;
+// z2, the planet).
+const FAR_LETTERS = 4, AROUND_ZOOMS = [8, 6, 4, 2];
 
 // The box's map cells for the addrcell table (an address under its z10 cell), if it has
 // one and the box isn't too big for it (a town's, or round `near`: a few; not the
