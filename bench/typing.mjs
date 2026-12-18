@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// What a person typing costs: each query in queries.json typed a character at a time,
+// as someone would, into one search box. Each keystroke asks for suggestions (unless
+// the next comes within the debounce), without waiting for the last to answer, as a
+// search box does. It reports what was read over the network (all of it: the name
+// index and the place index), with a browser's cache in front, as the files say they
+// may be kept a year, in bytes as sent, and how long after the last key the final suggestions came.
+//
+//   node bench/typing.mjs [--names URL] [--debounce MS] [--wpm N] [--typos P]
+//                         [--seed N] [--warm] [--fast] [--only TEXT] [--json FILE]
+//
+// --warm: one geocoder for every query, as one visit with many searches; else a fresh
+//         one (and an empty cache) each, as a first search.
+// --fast: don't wait between keys; ask for each keystroke's suggestions only once the
+//         last's came. Quicker, and its requests and bytes are about the same, but no
+//         times worth reading.
+// --typos P: a slip, a key beside the right one, then backspace, with chance P a key.
+import { readFile, writeFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { brotliCompressSync, gzipSync, constants as zlib } from "node:zlib";
+import { openGeocoder, NAMES } from "../src/index.js";
+
+const { values: opt } = parseArgs({
+  options: {
+    names: { type: "string", default: NAMES },
+    debounce: { type: "string", default: "0" },
+    wpm: { type: "string", default: "40" },
+    typos: { type: "string", default: "0.03" },
+    seed: { type: "string", default: "1" },
+    warm: { type: "boolean", default: false },
+    fast: { type: "boolean", default: false },
+    only: { type: "string" },
+    json: { type: "string" },
+  },
+});
+const debounce = +opt.debounce;
+const { places, queries } = JSON.parse(await readFile(new URL("./queries.json", import.meta.url), "utf8"));
+
+// A small seeded random, so each run types the same.
+let seed = +opt.seed >>> 0 || 1;
+const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+// Time between keys: about 60000 / (wpm × 5) ms, some much slower (a pause to think).
+const gap = () => {
+  const mean = 60000 / (+opt.wpm * 5);
+  const g = mean * Math.exp(0.5 * Math.sqrt(-2 * Math.log(rand() || 1e-9)) * Math.cos(2 * Math.PI * rand()) - 0.125);
+  return rand() < 0.05 ? g + 600 : g;
+};
+const ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+const beside = (c) => {
+  for (const row of ROWS) {
+    const i = row.indexOf(c);
+    if (i >= 0) return row[i + (i > 0 && (i === row.length - 1 || rand() < 0.5) ? -1 : 1)];
+  }
+  return null;
+};
+// The keys typed, as what the box holds after each, and when.
+function keystrokes(text) {
+  const out = [];
+  let t = 0, box = "";
+  for (const c of text) {
+    const slip = /[a-z]/.test(c) && rand() < +opt.typos && beside(c);
+    if (slip) {
+      out.push({ t: (t += gap()), box: box + slip });
+      out.push({ t: (t += gap() + 150), box }); // noticed, backspace
+    }
+    out.push({ t: (t += gap()), box: (box += c) });
+  }
+  return out;
+}
+
+// What a body took to send: fetch hands it over decompressed, so, when it came
+// compressed, about what Cloudflare would have made of it (brotli at 4 matches it).
+const wire = (body, enc) => enc === "br" ? brotliCompressSync(Buffer.from(body), { params: { [zlib.BROTLI_PARAM_QUALITY]: 4 } }).length
+  : enc === "gzip" ? gzipSync(Buffer.from(body)).length : body.byteLength;
+
+// The network, with a browser's cache: a read of a URL and range already read is free.
+const fileFetch = (u) => readFile(new URL(u)).then((b) => new Response(b));
+function network() {
+  const seen = new Map();
+  const n = { requests: 0, bytes: 0, ms: 0 };
+  const fetchFn = async (u, init) => {
+    u = String(u);
+    if (u.startsWith("file:")) return fileFetch(u);
+    const range = init?.headers?.Range ?? init?.headers?.range ?? "";
+    const key = `${u} ${range}`;
+    if (!seen.has(key)) {
+      const p = (async () => {
+        const t0 = performance.now();
+        const r = await fetch(u, init);
+        const body = await r.arrayBuffer();
+        n.requests++; n.bytes += wire(body, r.headers.get("content-encoding")); n.ms += performance.now() - t0;
+        return { body, status: r.status, headers: [...r.headers] };
+      })();
+      p.catch(() => seen.delete(key));
+      seen.set(key, p);
+    }
+    const { body, status, headers } = await seen.get(key);
+    return new Response(body.slice(0), { status, headers });
+  };
+  return { fetchFn, n };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+const p90 = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.ceil(0.9 * s.length) - 1)] : 0; };
+
+let shared = null;
+const rows = [];
+for (const q of queries) {
+  if (opt.only && !q.text.includes(opt.only)) continue;
+  const net = !opt.warm || !shared ? network() : shared.net;
+  const geo = !opt.warm || !shared ? openGeocoder({ names: opt.names, fetch: net.fetchFn }) : shared.geo;
+  if (opt.warm) shared = { net, geo };
+  const before = { ...net.n };
+  const near = places[q.near];
+  const keys = keystrokes(q.text);
+  // A keystroke asks unless the next comes within the debounce; the last always does.
+  const asks = keys.filter((k, i) => i === keys.length - 1 || keys[i + 1].t - k.t >= debounce);
+  let last = null, lastAt = 0;
+  const t0 = performance.now();
+  if (opt.fast) {
+    for (const k of asks) last = await geo.suggest(k.box, { near });
+  } else {
+    let pending = [];
+    for (const k of asks) {
+      const wait = t0 + k.t + debounce - performance.now();
+      if (wait > 0) await sleep(wait);
+      const p = geo.suggest(k.box, { near }).catch((e) => ({ error: e }));
+      pending.push(p);
+      if (k === asks.at(-1)) { lastAt = performance.now(); last = await p; }
+    }
+    await Promise.all(pending);
+  }
+  const answerMs = opt.fast ? 0 : performance.now() - lastAt;
+  if (last?.error) throw last.error;
+  const top = last.slice(0, 3);
+  const found = top.findIndex((s) => s.label.toLowerCase().includes(q.expect.toLowerCase()));
+  rows.push({
+    text: q.text, near: q.near, keys: keys.length, asks: asks.length,
+    requests: net.n.requests - before.requests, kB: (net.n.bytes - before.bytes) / 1e3,
+    answerMs, found, top: top.map((s) => `${s.label} · ${s.detail}`),
+  });
+  const r = rows.at(-1);
+  console.log(`${q.text.padEnd(34)} ${String(r.asks).padStart(3)} asks ${String(r.requests).padStart(4)} req ${r.kB.toFixed(0).padStart(6)} kB ${opt.fast ? "" : `${r.answerMs.toFixed(0).padStart(5)} ms `}${found >= 0 ? `#${found + 1}` : "MISS"} | ${r.top[0] ?? "(none)"}`);
+}
+
+const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+const hits = rows.filter((r) => r.found >= 0).length;
+console.log(`\n${rows.length} queries: ${sum("requests")} requests, ${sum("kB").toFixed(0)} kB` +
+  (opt.fast ? "" : `, after the last key: median ${median(rows.map((r) => r.answerMs)).toFixed(0)} ms, p90 ${p90(rows.map((r) => r.answerMs)).toFixed(0)} ms`) +
+  `; found in the top 3: ${hits}/${rows.length}`);
+if (opt.json) await writeFile(opt.json, JSON.stringify({ opt, rows }, null, 1));
