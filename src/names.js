@@ -422,8 +422,9 @@ export function nameFeature(r) {
   const address = sp > 0 ? { "addr:housenumber": r.addr.slice(0, sp), "addr:street": r.addr.slice(sp + 1) } : {};
   const properties = { name: r.name, ...(r.also ? { alt_name: r.also } : {}), ...(k === "route" ? { type: "route" } : {}), ...(k ? { [k]: v } : {}), ...(+r.flags & 1 ? { wikidata: "Q" } : {}), ...address };
   // (Where it is, for a place with no address: "near King Street", worked out when built.)
-  // (And its town's id, with a towns table.)
-  const where = { ...(r.where ? { where: r.where } : {}), ...(r.town ? { town: r.town } : {}) };
+  // (And its town's id, with a towns table; and how well known it is, its QRank in tenths
+  // of a power of ten, where the build had it: flags >> 2.)
+  const where = { ...(r.where ? { where: r.where } : {}), ...(r.town ? { town: r.town } : {}), ...(+r.flags >> 2 ? { qrank: +r.flags >> 2 } : {}) };
   const x = +r.x / 1e5, y = +r.y / 1e5;
   if (!+r.area) return { type: "Feature", properties, ...where, geometry: { type: "Point", coordinates: [x, y] } };
   const half = Math.sqrt(2 ** +r.area) / 2, dy = half / 110540, dx = half / (111320 * Math.cos((y * Math.PI) / 180));
