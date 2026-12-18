@@ -25,7 +25,8 @@
   ],
   "scripts": {
     "test": "node --test test/match.test.mjs",
-    "test:live": "node --test test/live.test.mjs"
+    "test:live": "node --test test/live.test.mjs",
+    "bench": "node bench/typing.mjs"
   },
   "engines": {
     "node": ">=22"
