@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Geocoding as you type, from static files read by byte range: addresses ("327
+// northlake dr"), places by name ("egg fountain", "tim hortons") and where two streets
+// meet ("king & university") from a planet build's name index, and towns, regions and
+// countries from the place index. Each suggestion says what to put in the box, so a
+// search box can complete what's typed.
+import { nameSearch } from "./namesearch.js";
+import { searchPlaces, PLACES } from "./places.js";
+import { addressPrefix, addressMatches, crossingIn, crossingPins, nameSuggestions, suggestionLines } from "./match.js";
+
+export { searchPlaces, PLACES };
+
+/** The name index the planet build of 2026-12-18 made. */
+export const NAMES = "https://files.furfle.com/site/goblin/planet-names-20261218";
+
+// How far round `near` to look, with no box given: about 20 km.
+const AROUND = 0.18;
+const boxAround = ([x, y], r = AROUND) => {
+  const dx = r / Math.cos((y * Math.PI) / 180);
+  return [x - dx, y - r, x + dx, y + r];
+};
+const middle = ([w, s, e, n]) => [(w + e) / 2, (s + n) / 2];
+const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.32 * Math.cos((a[1] * Math.PI) / 180), (a[1] - b[1]) * 110.54);
+const loose = (s) => String(s ?? "").normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+// Kinds of place that are a whole town or more, not a thing in one.
+const SETTLED = new Set(["country", "region", "state", "province", "county", "city", "town", "village", "hamlet", "megacity", "municipality", "localadmin", "locality", "borough", "suburb", "neighbourhood", "quarter", "district"]);
+
+/**
+ * @typedef {object} Suggestion
+ * @property {"address"|"crossing"|"poi"|"place"} type
+ * @property {string} label   what it's called ("327 Northlake Drive", "Tim Hortons")
+ * @property {string} detail  what tells it apart ("Waterloo", "near King Street · cafe", "city · Ontario, Canada")
+ * @property {string} text    what to put in the box to pick it
+ * @property {[number, number]} lngLat
+ * @property {number[]} [bbox]  a place's box [w, s, e, n]
+ */
+
+/**
+ * A geocoder over a name index and a place index, opened as it's first asked.
+ * @param {object} [opts]
+ * @param {string} [opts.names]   the name index's folder (NAMES)
+ * @param {string} [opts.places]  the place index's pointer (PLACES)
+ * @param {typeof fetch} [opts.fetch]
+ */
+export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = globalThis.fetch } = {}) {
+  const index = nameSearch(names, { fetch: fetchFn });
+  const placesLike = (q, near, limit) => searchPlaces(q, { near, limit, index: places, fetch: fetchFn }).catch(() => []);
+
+  /**
+   * Suggestions for what's typed so far, the likeliest first. Things in the name index
+   * are looked for in `bbox`, else round `near` (about 20 km), else round the place
+   * after a comma ("327 northlake dr, waterloo"); with none of those, only places.
+   * @param {string} text
+   * @param {{ near?: [number, number], bbox?: number[], limit?: number }} [opts]
+   * @returns {Promise<Suggestion[]>}
+   */
+  async function suggest(text, { near = null, bbox = null, limit = 8 } = {}) {
+    let main = String(text ?? "").trim();
+    if (!main) return [];
+    // "…, waterloo": where to look.
+    const comma = main.lastIndexOf(",");
+    let where = null;
+    if (comma > 0 && main.slice(comma + 1).trim().length >= 2) {
+      [where] = await placesLike(main.slice(comma + 1).trim(), near, 1);
+      if (where) main = main.slice(0, comma).trim();
+    }
+    if (where) { bbox = where.bbox; near = middle(where.bbox); }
+    if (!bbox && near) bbox = boxAround(near);
+    if (bbox && !near) near = middle(bbox);
+    const placesP = where ? Promise.resolve([]) : placesLike(main, near, limit);
+    if (!bbox) return (await placesP).map(placeSuggestion);
+    const opts = { bbox, near };
+
+    const addr = addressPrefix(main);
+    if (addr) {
+      if (!addr.street) return [];
+      const [fs, named] = await Promise.all([index.addresses(addr.number, addr.street, opts), index.like(main, opts)]);
+      const at = addressMatches(fs, { ...addr, prefix: true }).sort((a, b) => km(near, [a.lng, a.lat]) - km(near, [b.lng, b.lat]));
+      const also = poiSuggestions(named, main, near, 2).filter((s) => !at.some((a) => a.label === s.label));
+      return [...at.slice(0, limit - also.length).map(addressSuggestion), ...also].slice(0, limit);
+    }
+
+    const cross = crossingIn(main);
+    if (cross && cross.b.replace(/\W/g, "").length >= 1) {
+      const [at, named] = await Promise.all([index.crossings(cross.a, cross.b, opts), index.like(main, opts)]);
+      if (at.length) {
+        const also = poiSuggestions(named, main, near, 2);
+        return [...crossingPins(at, near, limit - also.length).map(crossingSuggestion), ...also].slice(0, limit);
+      }
+    }
+
+    const [named, found] = await Promise.all([index.like(main, opts), placesP]);
+    const pois = poiSuggestions(named, main, near, limit);
+    const ps = found.map(placeSuggestion);
+    // The likeliest place named just as typed, a town or bigger, first ("kitchener"); then what's
+    // in the box; then the other places, at least two kept for them.
+    const q = loose(main);
+    const exact = ps.filter((p, i) => SETTLED.has(found[i].kind) && loose(p.label) === q).slice(0, 1);
+    const rest = ps.filter((p) => !exact.includes(p));
+    const room = limit - exact.length;
+    const keep = Math.min(rest.length, Math.max(2, room - pois.length));
+    return [...exact, ...pois.slice(0, room - keep), ...rest.slice(0, keep)].slice(0, limit);
+  }
+
+  return {
+    suggest,
+    /** What's been read of the name index so far: { bytes, requests }. */
+    traffic: async () => ({ ...(await index.traffic()) }),
+  };
+}
+
+const addressSuggestion = (a) => {
+  const [label, town = ""] = a.label.split(/, (?=[^,]+$)/);
+  return { type: "address", label, detail: town, text: a.label, lngLat: [a.lng, a.lat] };
+};
+const crossingSuggestion = (c) => ({ type: "crossing", label: c.label, detail: "", text: c.label, lngLat: [c.lng, c.lat] });
+const placeSuggestion = (p) => ({ type: "place", label: p.name, detail: [p.kind?.replace(/_/g, " "), p.context].filter(Boolean).join(" · "), text: p.context ? `${p.name}, ${p.context.split(", ")[0]}` : p.name, lngLat: middle(p.bbox), bbox: p.bbox });
+
+// Places by name: one per place, with where it is when it has no address ("near King
+// Street", worked out when the index was built).
+function poiSuggestions(features, typed, near, limit) {
+  const pins = nameSuggestions(features, typed, limit, { near });
+  const streets = new Map();
+  for (const p of pins) {
+    let best = null, bestD = 1e-3;
+    for (const f of features) {
+      if (!f.where || (f.properties.name !== p.label && f.properties.alt_name !== p.label)) continue;
+      const [x, y] = f.point || f.geometry.coordinates;
+      const d = Math.hypot(x - p.lng, y - p.lat);
+      if (d < bestD) (best = f), (bestD = d);
+    }
+    if (best) streets.set(`${p.lng},${p.lat}`, best.where);
+  }
+  return suggestionLines(pins, streets).map((line, i) => ({ type: "poi", label: line.name, detail: line.detail, text: pins[i].label, lngLat: [pins[i].lng, pins[i].lat] }));
+}

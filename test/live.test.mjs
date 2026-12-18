@@ -1,0 +1,52 @@
+// Against the real files (files.furfle.com): the planet's name index and the place
+// index. They change with each build, so these check only what should hold for any.
+// Run: npm run test:live
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { openGeocoder } from "../src/index.js";
+
+// (Node's fetch can't read file: URLs, as the zstd decoder's wasm is.)
+const fetchFn = (u, init) => (String(u).startsWith("file:") ? readFile(new URL(u)).then((b) => new Response(b)) : fetch(u, init));
+const geo = openGeocoder({ fetch: fetchFn });
+const KW = [-80.52, 43.46]; // Kitchener-Waterloo
+const first = async (text, opts = { near: KW }) => (await geo.suggest(text, opts))[0];
+
+test("an address", async () => {
+  const s = await first("327 northlake dr");
+  assert.equal(s.type, "address");
+  assert.equal(s.label, "327 Northlake Drive");
+});
+
+test("an address in a town said after a comma, wherever the map is", async () => {
+  const s = await first("327 northlake drive, waterloo", { near: [-123.37, 48.43] });
+  assert.equal(s.label, "327 Northlake Drive");
+});
+
+test("a place by another of its names", async () => {
+  const s = await first("egg fountain");
+  assert.equal(s.type, "poi");
+  assert.match(s.label, /Egg Fountain/);
+});
+
+test("a chain's places, the nearest first", async () => {
+  const all = await geo.suggest("tim hortons", { near: KW });
+  assert.ok(all.length >= 4);
+  assert.ok(all.every((s) => s.label === "Tim Hortons"));
+});
+
+test("where two streets meet", async () => {
+  const s = await first("king & university");
+  assert.equal(s.type, "crossing");
+  assert.match(s.label, /^King Street.* & University Avenue/);
+});
+
+test("a town, and a region by its code", async () => {
+  assert.deepEqual([(await first("kitchener")).label, (await first("kitchener")).detail], ["Kitchener", "city · Ontario, Canada"]);
+  assert.equal((await first("bc")).label, "British Columbia");
+});
+
+test("with nowhere to look, only places", async () => {
+  const all = await geo.suggest("tim hortons", {});
+  assert.ok(all.every((s) => s.type === "place"));
+});

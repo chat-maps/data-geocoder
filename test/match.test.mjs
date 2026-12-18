@@ -1,0 +1,37 @@
+// Unit tests for src/match.js and the parts of src/index.js that read nothing. Run: npm test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers } from "../src/match.js";
+import { regionOfCode } from "../src/places.js";
+
+test("an address being typed: its number and as much of the street as there is", () => {
+  assert.deepEqual(addressPrefix("327 northlake dr"), { number: "327", street: "northlake dr" });
+  assert.deepEqual(addressPrefix("12b "), { number: "12b", street: "" });
+  assert.equal(addressPrefix("tim hortons"), null);
+  assert.equal(addressPrefix("327"), null);
+});
+
+test("streets compare without case, dots or their usual short forms", () => {
+  assert.equal(streetKey("Northlake Drive"), streetKey("northlake dr."));
+  assert.equal(streetKey("Fifth Street"), streetKey("5th St"));
+  assert.deepEqual(houseNumbers("404-406"), ["404", "405", "406"]);
+});
+
+test("addresses on a street that starts as typed, one each", () => {
+  const at = (n, street, x) => ({ type: "Feature", properties: { "addr:housenumber": n, "addr:street": street }, geometry: { type: "Point", coordinates: [x, 43] } });
+  const fs = [at("327", "Northlake Drive", -80.55), at("327", "Northfield Drive East", -80.53), at("327", "King Street", -80.5)];
+  assert.deepEqual(addressMatches(fs, { number: "327", street: "northlake d", prefix: true }).map((a) => a.label), ["327 Northlake Drive"]);
+  assert.deepEqual(addressMatches(fs, { number: "327", street: "north", prefix: true }).map((a) => a.label), ["327 Northfield Drive East", "327 Northlake Drive"]);
+});
+
+test("two streets said to meet", () => {
+  assert.deepEqual(crossingIn("king & university"), { a: "king", b: "university" });
+  assert.deepEqual(crossingIn("erb at westmount"), { a: "erb", b: "westmount" });
+  assert.deepEqual(crossingIn("king and"), { a: "king", b: "" });
+  assert.equal(crossingIn("tim hortons"), null);
+});
+
+test("a region's code alone, unless it's a word too", () => {
+  assert.equal(regionOfCode("bc"), "british columbia");
+  assert.equal(regionOfCode("on"), null);
+});
