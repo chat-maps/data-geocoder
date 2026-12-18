@@ -97,12 +97,17 @@ export function addressMatches(features, { number, street, prefix = false }) {
   // number on it within SAME_KM is one place, written whichever way is longest.)
   const on = (fit) => {
     const byStreet = new Map(); // street, as a key, and where -> its features
+    const spots = new Map(); // street, as a key -> where it's been found
+    const keyOf = new Map(); // street as written -> as a key, and whether it fits
     for (const f of numbered) {
-      if (!fit(f.properties["addr:street"])) continue;
-      const key = streetKey(f.properties["addr:street"]);
+      const street = f.properties["addr:street"];
+      if (!keyOf.has(street)) keyOf.set(street, fit(street) ? streetKey(street) : null);
+      const key = keyOf.get(street);
+      if (key === null) continue;
       const [x, y] = middle(f.geometry);
-      let at = [...byStreet.keys()].find((k) => k.key === key && Math.hypot((k.x - x) * Math.cos((y * Math.PI) / 180), k.y - y) * 111 < SAME_KM);
-      if (!at) byStreet.set((at = { key, x, y }), []);
+      if (!spots.has(key)) spots.set(key, []);
+      let at = spots.get(key).find((k) => Math.hypot((k.x - x) * Math.cos((y * Math.PI) / 180), k.y - y) * 111 < SAME_KM);
+      if (!at) { at = { key, x, y }; spots.get(key).push(at); byStreet.set(at, []); }
       byStreet.get(at).push(f);
     }
     return byStreet;
