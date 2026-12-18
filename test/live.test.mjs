@@ -69,7 +69,9 @@ test("an address with a town still being typed after it: the address without it"
 });
 
 test("what's near first: no far-off places for a number, nor small far-off ones", async () => {
-  assert.ok((await geo.suggest("35", { near: KW })).every((s) => s.type !== "place"));
+  const n35 = await geo.suggest("35", { near: KW });
+  assert.ok(n35.every((s) => s.type !== "place"));
+  assert.ok(n35[0].type === "address" && n35[0].label.startsWith("35 "));
   assert.ok((await geo.suggest("egg", { near: KW })).every((s) => s.type !== "place" || s.detail.includes("Ontario")));
   assert.equal((await first("uptown")).type, "poi");
 });

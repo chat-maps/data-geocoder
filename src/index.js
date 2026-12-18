@@ -77,9 +77,17 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     if (!bbox) return (await placesP).map(placeSuggestion);
     const opts = { bbox, near };
 
-    const addr = addressPrefix(main);
+    // A house number alone ("35"): the nearest addresses so numbered, then places whose
+    // names start with it ("Block 35").
+    const number = /^(\d+[a-z]?)$/i.exec(main)?.[1].toLowerCase();
+    const addr = addressPrefix(main) || (number ? { number, street: "" } : null);
+    if (addr && !addr.street) {
+      const [fs, named] = await Promise.all([index.numbered(addr.number, opts), index.like(main, opts)]);
+      const at = nearestFirst(addressMatches(fs, { ...addr, prefix: true }), near).map((a) => addressSuggestion(a));
+      const also = poiSuggestions(named, main, near, 2);
+      return [...at.slice(0, limit - also.length), ...also].slice(0, limit);
+    }
     if (addr) {
-      if (!addr.street) return [];
       // "827 fairfield victoria": maybe a town said last, without a comma; there first.
       const [inTowns, here, named] = await Promise.all([where ? [] : addressesInTown(addr), addressesIn(addr, opts), index.like(main, opts)]);
       let at = [...inTowns, ...here.filter((a) => !inTowns.some((t) => sameSpot(t, a)))];
