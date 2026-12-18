@@ -12,6 +12,8 @@ Geocoding as you type, from static files on R2: no server to run.
 
 Demo: https://chat-maps.github.io/data-geocoder/demo/
 
+SQL over the same name index, in the browser (SQLite's WASM build, with a virtual table read by range request): https://chat-maps.github.io/data-geocoder/sql/
+
 ```js
 import { openGeocoder } from "@cldellow/geocoder";
 

@@ -1,12 +1,13 @@
 # The demo page on GitHub Pages, from main, at
-# chat-maps.github.io/data-geocoder/demo/ (the site's root sends you there).
+# chat-maps.github.io/data-geocoder/demo/ (the site's root sends you there), and
+# the SQL one at chat-maps.github.io/data-geocoder/sql/.
 # Any branch's: raw.githack.com/chat-maps/data-geocoder/<branch>/demo/index.html
 name: Demo page
 
 on:
   push:
     branches: [main]
-    paths: [demo/**, src/**, .github/workflows/pages.yml]
+    paths: [demo/**, sql/**, src/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -34,9 +35,14 @@ jobs:
       - run: |
           v=${GITHUB_SHA::12}
           mkdir -p _site/demo _site/v/$v
-          cp -r demo src _site/v/$v/
+          cp -r demo sql src _site/v/$v/
           sed -e "s#href=\"demo.css\"#href=\"../v/$v/demo/demo.css\"#" -e "s#src=\"demo.js\"#src=\"../v/$v/demo/demo.js\"#" demo/index.html > _site/demo/index.html
           grep -q "v/$v/demo/demo.css" _site/demo/index.html && grep -q "v/$v/demo/demo.js" _site/demo/index.html
+          # The SQL page the same way. Its service worker (sql/coi.js) goes at the
+          # root, so that v/<commit>/ is in its scope.
+          mkdir -p _site/sql && cp sql/coi.js _site/
+          sed -e "s#href=\"sql.css\"#href=\"../v/$v/sql/sql.css\"#" -e "s#src=\"sql.js\"#src=\"../v/$v/sql/sql.js\"#" sql/index.html > _site/sql/index.html
+          grep -q "v/$v/sql/sql.css" _site/sql/index.html && grep -q "v/$v/sql/sql.js" _site/sql/index.html
           echo '<meta http-equiv="refresh" content="0; url=demo/">' > _site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
