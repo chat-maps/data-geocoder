@@ -111,23 +111,63 @@ export function nameSearch(base, options) {
       if (best) { const top = Math.max(...found.map((f) => f.score)); found = found.filter((f) => f.score === top); }
       return found;
     },
-    /** Places numbered `number`, on any street ("35"): every one of the areas the box
-     *  touches (~160 kB for 35 round Kitchener, ~330 kB for 1), so that the street typed
-     *  next reads nothing more. */
+    /** Places numbered `number`, on any street ("35"): those of the map cell round `near`
+     *  (the addrcell table), and of the box's other cells only if it has too few; for a
+     *  bigger box, or an index with no addrcell, every one of the areas the box touches
+     *  (~160 kB for 35 round Kitchener, ~330 kB for 1). */
     async numbered(number, { bbox, near }) {
-      const rows = await inAreas(bbox, near, async (ix, id) => (await ix.search("addr", `${String(number).toLowerCase()} `, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
-      return rows.map(addressFeature).filter((f) => within(f, bbox));
+      const said = `${String(number).toLowerCase()} `;
+      const ix = await open();
+      const cells = addressCells(ix, bbox, near);
+      const inBox = (rows) => rows.map(addressFeature).filter((f) => within(f, bbox));
+      if (!cells) return inBox(await inAreas(bbox, near, async (ix, id) => (await ix.search("addr", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows));
+      const found = inBox(await inCells(ix, cells.slice(0, NEAR_CELLS), "addrcell", said));
+      if (found.length >= ENOUGH || cells.length <= NEAR_CELLS) return found;
+      return [...found, ...inBox(await inCells(ix, cells.slice(NEAR_CELLS), "addrcell", said))];
     },
     /** Places numbered `number` on a street starting as `street` does (by its first
-     *  letter: js/core/pins.js addressMatches tells the rest), for "pin 35 dekay". */
-    async addresses(number, street, { bbox }) {
+     *  letter: js/core/pins.js addressMatches tells the rest), for "pin 35 dekay": those of
+     *  each area the box touches, which typing the street on reads no more of; for a box
+     *  too big for that (looking further, with none near), the planet's (addrall). */
+    async addresses(number, street, { bbox, near }) {
       const letter = [...plainStreet(street || "")][0];
       if (!letter) return [];
-      const rows = await inAreas(bbox, null, async (ix, id) => (await ix.search("addr", `${String(number).toLowerCase()} ${letter}`, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
+      const said = `${String(number).toLowerCase()} ${letter}`;
+      const ix = await open();
+      const rows = ix.index.tables.addrall && !addressCells(ix, bbox, near)
+        ? (await ix.search("addrall", said, { area: "", maxBlocks: NAMED_BLOCKS, partial: true })).rows
+        : await inAreas(bbox, null, async (ix, id) => (await ix.search("addr", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
       return rows.map(addressFeature).filter((f) => within(f, bbox));
     },
   };
 }
+
+// The box's map cells for the addrcell table (an address under its z10 cell), if it has
+// one and the box isn't too big for it (a town's, or round `near`: a few; not the
+// wider look, about 300 km).
+const addressCells = (ix, bbox, near) => {
+  if (!ix.index.tables.addrcell || !bbox) return null;
+  const cells = boxCells(bbox, near || [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2], LOCAL_ZOOM);
+  return cells.length && cells.length <= ADDRESS_CELLS ? cells : null;
+};
+const ADDRESS_CELLS = 16;
+// For a number alone, the cell round `near` first, and the rest of the box's only if it
+// has fewer than ENOUGH: what's near is likelier what's wanted, and one cell is a few
+// reads, not a few for each (tried with bench/typing.mjs).
+const NEAR_CELLS = 1, ENOUGH = 3;
+// A table's rows under each cell starting `said`, in each area the cell touches, side by side.
+const inCells = async (ix, cells, table, said) => {
+  const areas = ix.index.areas || [{ id: "", box: [-180, -90, 180, 90] }];
+  const reads = cells.flatMap((c) => areas.filter((a) => meets(a.box, cellBox(c))).map((a) => ix.search(table, `${c}|${said}`, { area: a.id, maxBlocks: NAMED_BLOCKS, partial: true })));
+  return (await Promise.all(reads)).flatMap((r) => r.rows);
+};
+const meets = ([w, s, e, n], b) => w <= b[2] && e >= b[0] && s <= b[3] && n >= b[1];
+// A map cell's box ("10/x/y": [w, s, e, n]).
+const cellBox = (cell) => {
+  const [z, x, y] = cell.split("/").map(Number), k = 2 ** z;
+  const lat = (yy) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * yy) / k))) * 180) / Math.PI;
+  return [(x / k) * 360 - 180, lat(y + 1), ((x + 1) / k) * 360 - 180, lat(y)];
+};
 
 // An area's cells in the local table, if it has one and the area isn't too big for it.
 const localCells = (ix, bbox, near) => {
