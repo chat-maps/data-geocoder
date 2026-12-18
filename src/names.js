@@ -18,6 +18,19 @@ export const NAME_FIELDS = ["name", "also", "kind", "flags", "area", "addr", "wh
 export const ADDR_FIELDS = ["number", "street", "city", "x", "y"];
 // A cross row's (where two streets meet, keyed "a|b", in order): both as written, its point.
 export const CROSS_FIELDS = ["a", "b", "x", "y"];
+// goblin-rs's tables (chat-maps/website tools/goblin-rs/src/names.rs): a town's (keyed by
+// its id, base 36, as wide as every other's), and a street's numbers in a z10 cell (keyed
+// "10/x/y|dekay street"; "35,120,-40 37,…": each number with its place from the cell's
+// corner). With a towns table, every other table's row has its town's id last ("": none).
+export const TOWN_FIELDS = ["name", "place", "x", "y"];
+export const STREET_FIELDS = ["street", "town", "numbers"];
+/** What a table's rows hold after their key, in order (`towns`: the index has a towns table). */
+export const fieldsOfTable = (table, towns) => {
+  if (table === "towns") return TOWN_FIELDS;
+  if (table === "addrst") return STREET_FIELDS;
+  const f = table === "addr" || table === "addrall" || table === "addrcell" ? ADDR_FIELDS : table === "cross" ? CROSS_FIELDS : NAME_FIELDS;
+  return towns ? [...f, "town"] : f;
+};
 export const BLOCK = 8000; // a block's rows, in characters before compression
 export const PAGE = 128; // blocks a page lists (and pages a list of pages, above as many pages)
 // Blocks a search for a name reads at most: a word on more names than that (a name's
@@ -254,6 +267,11 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
         r.x = String(+r.x + cx); r.y = String(+r.y + cy);
         return r;
       }
+      if (table === "addrst") {
+        r.street ||= keyStreet(key.slice(key.indexOf("|") + 1));
+        return r;
+      }
+      if (table === "towns") return r;
       if (table === "addr" || table === "addrall") {
         const sp = key.indexOf(" ");
         r.number ||= key.slice(pre.length, sp);
@@ -313,7 +331,7 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
   async function search(table, prefix, { area, maxBlocks = 64, partial = false } = {}) {
     const t = index.tables[table];
     if (!t) return { rows: [], more: false };
-    const fields = table === "addr" || table === "addrall" || table === "addrcell" ? ADDR_FIELDS : table === "cross" ? CROSS_FIELDS : NAME_FIELDS;
+    const fields = fieldsOfTable(table, !!index.tables.towns);
     const pre = preOf(areaOf(area)), whole = pre + prefix;
     const blocks = await blocksOf(t, whole);
     const more = blocks.length > maxBlocks;
@@ -327,7 +345,21 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
     const t = index.tables[table];
     if (t) await blocksOf(t, preOf(areaOf(area)) + prefix, maxPages);
   }
-  return { index, areasFor, search, warm, traffic };
+  // A town by its id (a row's town): { name, place, lngLat }, or null. Each read once.
+  const towns = new Map();
+  const townOf = (id) => {
+    if (!id || !index.tables.towns) return Promise.resolve(null);
+    if (!towns.has(id)) {
+      const p = search("towns", id, { area: "" }).then(({ rows }) => {
+        const r = rows.find((x) => x.key === id);
+        return r ? { name: r.name, place: r.place, lngLat: [+r.x / 1e5, +r.y / 1e5] } : null;
+      });
+      p.catch(() => towns.delete(id));
+      towns.set(id, p);
+    }
+    return towns.get(id);
+  };
+  return { index, areasFor, search, warm, traffic, townOf };
 }
 
 /** A names row as a feature for js/core/pins.js: its names, kind and address, at its
@@ -339,7 +371,8 @@ export function nameFeature(r) {
   const address = sp > 0 ? { "addr:housenumber": r.addr.slice(0, sp), "addr:street": r.addr.slice(sp + 1) } : {};
   const properties = { name: r.name, ...(r.also ? { alt_name: r.also } : {}), ...(k === "route" ? { type: "route" } : {}), ...(k ? { [k]: v } : {}), ...(+r.flags & 1 ? { wikidata: "Q" } : {}), ...address };
   // (Where it is, for a place with no address: "near King Street", worked out when built.)
-  const where = r.where ? { where: r.where } : {};
+  // (And its town's id, with a towns table.)
+  const where = { ...(r.where ? { where: r.where } : {}), ...(r.town ? { town: r.town } : {}) };
   const x = +r.x / 1e5, y = +r.y / 1e5;
   if (!+r.area) return { type: "Feature", properties, ...where, geometry: { type: "Point", coordinates: [x, y] } };
   const half = Math.sqrt(2 ** +r.area) / 2, dy = half / 110540, dx = half / (111320 * Math.cos((y * Math.PI) / 180));
@@ -348,5 +381,20 @@ export function nameFeature(r) {
 
 /** An addr row as a feature for js/core/pins.js addressMatches. */
 export function addressFeature(r) {
-  return { type: "Feature", properties: { "addr:housenumber": r.number, "addr:street": r.street, ...(r.city ? { "addr:city": r.city } : {}) }, geometry: { type: "Point", coordinates: [+r.x / 1e5, +r.y / 1e5] } };
+  return { type: "Feature", properties: { "addr:housenumber": r.number, "addr:street": r.street, ...(r.city ? { "addr:city": r.city } : {}) }, ...(r.town ? { town: r.town } : {}), geometry: { type: "Point", coordinates: [+r.x / 1e5, +r.y / 1e5] } };
+}
+
+/** An addrst row's addresses numbered as `number` is ("35"; with `prefix`, those whose
+ *  number starts so, "3": 3, 35, 301…), as addr rows. */
+export function streetAddresses(r, number, { prefix = false } = {}) {
+  const bar = r.key.indexOf("|");
+  const [cx, cy] = cellCorner(r.key.slice(0, bar));
+  const want = String(number).toLowerCase();
+  const out = [];
+  for (const it of r.numbers ? r.numbers.split(" ") : []) {
+    const [n, dx, dy] = it.split(",");
+    const k = n.toLowerCase();
+    if (prefix ? k.startsWith(want) : k === want) out.push({ key: `${n} ${r.key.slice(bar + 1)}`, number: n, street: r.street, x: String(+dx + cx), y: String(+dy + cy), town: r.town });
+  }
+  return out;
 }

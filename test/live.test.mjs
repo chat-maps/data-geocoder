@@ -59,9 +59,10 @@ test("an address with its town said last, no comma, wherever the map is", async 
   }
 });
 
-test("an address with none nearby: further away", async () => {
+test("an address with none nearby: further away, saying its town (else how far)", async () => {
   const s = await first("827 f");
-  assert.match(s.detail, /km away$/);
+  assert.ok(Math.hypot(s.lngLat[0] - KW[0], s.lngLat[1] - KW[1]) > 0.3, `${s.label}, ${s.lngLat}`);
+  assert.ok(s.detail && !/km away$/.test(s.detail), s.detail); // (827 F… Road, Burlington: its addr:city)
 });
 
 test("an address with a town still being typed after it: the address without it", async () => {

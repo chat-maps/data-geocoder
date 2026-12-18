@@ -1,0 +1,88 @@
+// Offline tests of src/index.js over a small name index made here, as goblin-rs names makes
+// one with a towns table and an addrst table (chat-maps/website tools/goblin-rs/src/names.rs):
+// each row's town said in its second line, and addresses typed street first. Run: npm test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { gzipSync, zstdCompressSync } from "node:zlib";
+import { openGeocoder } from "../src/index.js";
+import { cellOf, cellCorner, streetAddresses, fieldsOfTable, LOCAL_ZOOM } from "../src/names.js";
+import { streetFirst } from "../src/match.js";
+
+const KITCHENER = [-80.4925, 43.4516];
+const cell = ([x, y]) => `${LOCAL_ZOOM}/${cellOf([x, y], LOCAL_ZOOM)}`;
+const e5 = (v) => String(Math.round(v * 1e5));
+// A place's x and y from its cell's corner, in the rows' units (1e-5°).
+const fromCorner = (p) => { const [cx, cy] = cellCorner(cell(p)); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
+
+const DEKAY = [-80.4985, 43.457], EGG = [-80.5421, 43.4711];
+// Each table's rows: [key, ...fields], as tools/goblin-rs writes them (sorted, below).
+const TABLES = {
+  towns: [["0", "Kitchener", "city", e5(KITCHENER[0]), e5(KITCHENER[1])], ["1", "Waterloo", "city", "-8052040", "4346430"]],
+  addr: [["00~35 dekay street", "", "", "", e5(DEKAY[0]), e5(DEKAY[1]), "0"]],
+  addrcell: [[`00~${cell(DEKAY)}|35 dekay street`, "", "", "", ...fromCorner(DEKAY), "0"]],
+  addrst: [[`00~${cell(DEKAY)}|dekay street`, "", "0", `33,${fromCorner(DEKAY).map((v) => +v - 30).join(",")} 35,${fromCorner(DEKAY).join(",")}`]],
+  local: [[`00~${cell(EGG)}|egg fountain`, "Egg Fountain", "", "amenity=fountain", "2", "0", "", "near Path 2 East", ...fromCorner(EGG), "1"]],
+};
+
+// The index's files: a table one block (zstd, no dictionary) and one page listing it (gzipped JSON).
+function makeIndex() {
+  const files = new Map(), tables = {};
+  for (const [name, rows] of Object.entries(TABLES)) {
+    const text = rows.map((r) => r.join("\t")).sort().map((line) => `0\t${line}`).join("\n");
+    const block = zstdCompressSync(Buffer.from(text));
+    const first = text.split("\t")[1];
+    const page = gzipSync(JSON.stringify([[first, 0, block.length]]));
+    files.set(`${name}.bin`, Buffer.concat([block, page]));
+    tables[name] = { parts: [{ file: `${name}.bin`, start: 0 }], rows: rows.length, levels: 1, pages: [[first, block.length, page.length]] };
+  }
+  const index = { format: "names-5", kinds: [], areas: [{ id: "00", box: [-180, -90, 180, 90] }], tables };
+  return { files, index };
+}
+
+function geocoder() {
+  const { files, index } = makeIndex();
+  const fetchFn = async (u, init) => {
+    u = String(u);
+    if (u.endsWith(".wasm")) return new Response(await readFile(new URL(u)));
+    if (u === "names://x/index.json") return Response.json(index);
+    const file = u.startsWith("names://x/") && files.get(u.slice(10).split("?")[0]);
+    if (!file) return new Response("", { status: 404 }); // (the place index: none here)
+    const [, a, b] = /bytes=(\d+)-(\d+)/.exec(init.headers.Range);
+    return new Response(file.subarray(+a, +b + 1), { status: 206 });
+  };
+  return openGeocoder({ names: "names://x", places: "places://none", fetch: fetchFn });
+}
+
+test("an address typed street first: on the street, as typed so far", () => {
+  assert.deepEqual(streetFirst("oudegracht 100"), { number: "100", street: "oudegracht" });
+  assert.deepEqual(streetFirst("rynek główny 1"), { number: "1", street: "rynek główny" });
+  assert.equal(streetFirst("35 dekay st"), null);
+  assert.equal(streetFirst("king & 7"), null);
+  assert.equal(streetFirst("tim hortons"), null);
+});
+
+test("an addrst row's numbers, at their places from the cell's corner", () => {
+  const r = { key: "10/284/373|dekay street", street: "Dekay Street", town: "0", numbers: "33,10,20 35,40,50 351,1,2" };
+  const [cx, cy] = cellCorner("10/284/373");
+  assert.deepEqual(streetAddresses(r, "35"), [{ key: "35 dekay street", number: "35", street: "Dekay Street", x: String(cx + 40), y: String(cy + 50), town: "0" }]);
+  assert.deepEqual(streetAddresses(r, "35", { prefix: true }).map((a) => a.number), ["35", "351"]);
+  assert.deepEqual(fieldsOfTable("addrcell", true).at(-1), "town");
+  assert.equal(fieldsOfTable("addrcell", false).includes("town"), false);
+});
+
+test("addresses, numbered first or street first, say their town", async () => {
+  const geo = geocoder();
+  for (const typed of ["35 dekay st", "dekay st 35"]) {
+    const [first] = await geo.suggest(typed, { near: KITCHENER });
+    assert.equal(first?.label, "35 Dekay Street", typed);
+    assert.equal(first.detail, "Kitchener", typed);
+    assert.deepEqual(Object.keys(first).sort(), ["detail", "label", "lngLat", "text", "type"]);
+  }
+});
+
+test("a place by name says its town after where it is, before its kind", async () => {
+  const [first] = await geocoder().suggest("egg fou", { near: KITCHENER });
+  assert.equal(first?.label, "Egg Fountain");
+  assert.equal(first.detail, "near Path 2 East, Waterloo");
+});

@@ -20,6 +20,7 @@
   "queries": [
     { "text": "327 northlake dr", "near": "kw", "expect": "327 Northlake Drive" },
     { "text": "35 dekay st", "near": "kw", "expect": "35 Dekay Street" },
+    { "text": "dekay st 35", "near": "kw", "expect": "35 Dekay Street", "detail": "Kitchener" },
     { "text": "827 fairfield victoria", "near": "kw", "expect": "827 Fairfield Road" },
     { "text": "327 northlake drive, waterloo", "near": "victoria", "expect": "327 Northlake Drive" },
     { "text": "tim hortons", "near": "kw", "expect": "Tim Hortons" },
