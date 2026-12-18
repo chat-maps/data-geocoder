@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@cldellow/geocoder: addresses, places and crossings as you type, from static files</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="demo.css">
+<script type="importmap">{ "imports": { "@cldellow/places": "https://unpkg.com/@cldellow/places@0.1.0/src/index.js" } }</script>
+</head>
+<body>
+<aside id="find">
+  <header>
+    <h1>@cldellow/geocoder</h1>
+    <p>Geocoding as you type, near the middle of the map, from static files built from OpenStreetMap. See the <a href="https://github.com/chat-maps/data-geocoder">source</a>.</p>
+  </header>
+  <input id="q" type="search" placeholder="An address, a place, or two streets" autocomplete="off" spellcheck="false" aria-label="Search">
+  <p class="examples">Try <a href="#q=327 northlake dr">327 northlake dr</a>, <a href="#q=egg fountain">egg fountain</a>, <a href="#q=tim hortons">tim hortons</a>, <a href="#q=king %26 university">king &amp; university</a>, <a href="#q=bc">bc</a>.</p>
+  <ol id="results"></ol>
+  <p id="stats"></p>
+</aside>
+<main id="map"></main>
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script type="module" src="demo.js"></script>
+</body>
+</html>

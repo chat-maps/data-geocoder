@@ -1,0 +1,36 @@
+{
+  "name": "@cldellow/geocoder",
+  "version": "0.1.0",
+  "description": "Geocoding as you type, from static files: addresses, places by name and street crossings from an OpenStreetMap name index, and towns, regions and countries from a place index.",
+  "keywords": [
+    "openstreetmap",
+    "osm",
+    "geocoding",
+    "autocomplete",
+    "addresses"
+  ],
+  "homepage": "https://chat-maps.github.io/data-geocoder/demo/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chat-maps/data-geocoder.git"
+  },
+  "bugs": "https://github.com/chat-maps/data-geocoder/issues",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test test/match.test.mjs",
+    "test:live": "node --test test/live.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@cldellow/places": "^0.1.0"
+  }
+}
