@@ -1,7 +1,7 @@
 // Unit tests for src/match.js and the parts of src/index.js that read nothing. Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers } from "../src/match.js";
+import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers, nameSuggestions } from "../src/match.js";
 import { regionOfCode, searchPlaces } from "../src/places.js";
 
 test("an address being typed: its number and as much of the street as there is", () => {
@@ -49,4 +49,11 @@ test("the place index's pointer read once, not each search", async () => {
   assert.deepEqual(await searchPlaces("victoria", { fetch: fetchFn, index: "https://example.invalid/latest.json" }), []);
   assert.deepEqual(await searchPlaces("victor", { fetch: fetchFn, index: "https://example.invalid/latest.json" }), []);
   assert.equal(reads, 1);
+});
+
+test("many places by a name, quickly: each looked for among its own name's, not every one", () => {
+  const fs = Array.from({ length: 20000 }, (_, i) => ({ type: "Feature", properties: { name: `Central ${i}`, amenity: "cafe" }, geometry: { type: "Point", coordinates: [-73.98 + (i % 200) * 0.001, 40.75 + Math.floor(i / 200) * 0.001] } }));
+  const t0 = performance.now();
+  assert.equal(nameSuggestions(fs, "central", 8).length, 8);
+  assert.ok(performance.now() - t0 < 1000, `${Math.round(performance.now() - t0)} ms`);
 });
