@@ -24,8 +24,12 @@ const boxAround = ([x, y], r = AROUND) => {
 const middle = ([w, s, e, n]) => [(w + e) / 2, (s + n) / 2];
 const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.32 * Math.cos((a[1] * Math.PI) / 180), (a[1] - b[1]) * 110.54);
 const loose = (s) => String(s ?? "").normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-// Kinds of place that are a whole town or more, not a thing in one.
+// Kinds of place that are a whole town or more, not a thing in one. (The things in one, a
+// university or a park, are the name index's: those nearby.)
 const SETTLED = new Set(["country", "region", "state", "province", "county", "city", "town", "village", "hamlet", "megacity", "municipality", "localadmin", "locality", "borough", "suburb", "neighbourhood", "quarter", "district"]);
+// Of those, the big ones: worth suggesting however far away. Smaller ones, only near.
+const BIG = new Set(["country", "region", "state", "province", "county", "city", "megacity"]);
+const NEAR_KM = 100;
 
 /**
  * @typedef {object} Suggestion
@@ -100,11 +104,15 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
 
     const [named, found] = await Promise.all([index.like(main, opts), placesP]);
     const pois = poiSuggestions(named, main, near, limit);
-    const ps = found.map(placeSuggestion);
-    // The likeliest place named just as typed, a town or bigger, first ("kitchener"); then what's
-    // in the box; then the other places, at least two kept for them.
+    // Towns and bigger, a small one only near ("egg": not Egg, Switzerland, from Kitchener);
+    // none for what starts with a number ("35": not 35 Ward, Yangon).
+    const kept = /^\d/.test(main) ? [] : found.filter((p) => SETTLED.has(p.kind) && (BIG.has(p.kind) || km(near, middle(p.bbox)) <= NEAR_KM));
+    const ps = kept.map(placeSuggestion);
+    // The likeliest city or bigger named just as typed first ("kitchener"); then what's
+    // in the box ("uptown": Waterloo's, before Mississauga's); then the other places, at
+    // least two kept for them.
     const q = loose(main);
-    const exact = ps.filter((p, i) => SETTLED.has(found[i].kind) && loose(p.label) === q).slice(0, 1);
+    const exact = ps.filter((p, i) => BIG.has(kept[i].kind) && loose(p.label) === q).slice(0, 1);
     const rest = ps.filter((p) => !exact.includes(p));
     const room = limit - exact.length;
     const keep = Math.min(rest.length, Math.max(2, room - pois.length));
