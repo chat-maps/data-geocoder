@@ -8,6 +8,11 @@
 // top 3 then; whether, once shown, it went away as more was typed (LOST); and the
 // keys at which nothing at all was shown (BLANK).
 //
+// A query's "expect" is a part of the wanted label; with "exact", the whole label; with
+// "detail", a part its second line must have too. With "first", it must be first, not
+// only in the top 3. "same" lists labels of what is the same thing (a station's other
+// parts): one of them in the top 3 beside it is shown twice (TWICE).
+//
 //   node bench/typing.mjs [--names URL] [--debounce MS] [--wpm N] [--typos P]
 //                         [--seed N] [--warm] [--fast] [--only TEXT] [--json FILE]
 //
@@ -153,7 +158,10 @@ for (const q of queries) {
     await Promise.all(pending);
   }
   // Lost: what's wanted shown (in the top 3), then not, as more was typed.
-  const has = (items) => items.slice(0, 3).some((s) => s.label.toLowerCase().includes(q.expect.toLowerCase()));
+  const want = q.expect.toLowerCase(), same = (q.same ?? []).map((l) => l.toLowerCase());
+  const wanted = (s) => (q.exact ? s.label.toLowerCase() === want : s.label.toLowerCase().includes(want)) &&
+    (!q.detail || (s.detail ?? "").toLowerCase().includes(q.detail.toLowerCase()));
+  const has = (items) => items.slice(0, q.first ? 1 : 3).some(wanted);
   const firstAt = shown.findIndex((x) => has(x.items));
   // (Not for a slip, before its backspace: what's typed then isn't the start of the query.)
   // Blank: nothing at all shown, for what's typed of the query (two characters or more).
@@ -162,19 +170,20 @@ for (const q of queries) {
   const answerMs = opt.fast ? 0 : performance.now() - lastAt;
   if (last?.error) throw last.error;
   const top = last.slice(0, 3);
-  const found = top.findIndex((s) => s.label.toLowerCase().includes(q.expect.toLowerCase()));
+  const at = top.findIndex(wanted), found = q.first && at > 0 ? -1 : at;
+  const twice = at >= 0 && top.some((s, i) => i !== at && same.includes(s.label.toLowerCase()));
   rows.push({
     text: q.text, near: q.near, keys: keys.length, asks: asks.length,
     requests: net.n.requests - before.requests, kB: (net.n.bytes - before.bytes) / 1e3,
-    answerMs, found, lost, blank, top: top.map((s) => `${s.label} · ${s.detail}`),
+    answerMs, found, twice, lost, blank, top: top.map((s) => `${s.label} · ${s.detail}`),
   });
   const r = rows.at(-1);
-  console.log(`${q.text.padEnd(34)} ${String(r.asks).padStart(3)} asks ${String(r.requests).padStart(4)} req ${r.kB.toFixed(0).padStart(6)} kB ${opt.fast ? "" : `${r.answerMs.toFixed(0).padStart(5)} ms `}${found >= 0 ? `#${found + 1}` : "MISS"}${lost.length ? ` LOST at ${lost.map((b) => JSON.stringify(b)).join(", ")}` : ""}${blank.length ? ` BLANK at ${blank.map((b) => JSON.stringify(b)).join(", ")}` : ""} | ${r.top[0] ?? "(none)"}`);
+  console.log(`${q.text.padEnd(34)} ${String(r.asks).padStart(3)} asks ${String(r.requests).padStart(4)} req ${r.kB.toFixed(0).padStart(6)} kB ${opt.fast ? "" : `${r.answerMs.toFixed(0).padStart(5)} ms `}${found >= 0 ? `#${found + 1}` : at > 0 ? `#${at + 1} NOT FIRST` : "MISS"}${twice ? " TWICE" : ""}${lost.length ? ` LOST at ${lost.map((b) => JSON.stringify(b)).join(", ")}` : ""}${blank.length ? ` BLANK at ${blank.map((b) => JSON.stringify(b)).join(", ")}` : ""} | ${r.top[0] ?? "(none)"}`);
 }
 
 const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
 const hits = rows.filter((r) => r.found >= 0).length;
 console.log(`\n${rows.length} queries: ${sum("requests")} requests, ${sum("kB").toFixed(0)} kB` +
   (opt.fast ? "" : `, after the last key: median ${median(rows.map((r) => r.answerMs)).toFixed(0)} ms, p90 ${p90(rows.map((r) => r.answerMs)).toFixed(0)} ms`) +
-  `; found in the top 3: ${hits}/${rows.length}; lost while typing: ${rows.filter((r) => r.lost.length).length}; keys showing nothing: ${rows.reduce((a, r) => a + r.blank.length, 0)}`);
+  `; found in the top 3: ${hits}/${rows.length}; lost while typing: ${rows.filter((r) => r.lost.length).length}; shown twice: ${rows.filter((r) => r.twice).length}; keys showing nothing: ${rows.reduce((a, r) => a + r.blank.length, 0)}`);
 if (opt.json) await writeFile(opt.json, JSON.stringify({ opt, rows }, null, 1));

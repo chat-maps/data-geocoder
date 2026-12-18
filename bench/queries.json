@@ -12,7 +12,10 @@
     "grey": [-80.9, 44.3],
     "bruce": [-81.4, 44.9],
     "utrecht": [5.12, 52.09],
-    "krakow": [19.94, 50.06]
+    "krakow": [19.94, 50.06],
+    "verona": [10.99, 45.44],
+    "zurich": [8.54, 47.37],
+    "wien": [16.37, 48.21]
   },
   "queries": [
     { "text": "327 northlake dr", "near": "kw", "expect": "327 Northlake Drive" },
@@ -45,15 +48,23 @@
     { "text": "1 macquarie st", "near": "sydney", "expect": "1 Macquarie Street" },
     { "text": "starbucks", "near": "sydney", "expect": "Starbucks" },
     { "text": "melbourne", "near": "sydney", "expect": "Melbourne" },
-    { "text": "東京駅", "near": "tokyo", "expect": "東京駅" },
-    { "text": "渋谷駅", "near": "tokyo", "expect": "渋谷駅" },
-    { "text": "tokyo station", "near": "tokyo", "expect": "東京駅" },
+    { "text": "東京駅", "near": "tokyo", "expect": "東京", "exact": true },
+    { "text": "渋谷駅", "near": "tokyo", "expect": "渋谷", "exact": true },
+    { "text": "tokyo station", "near": "tokyo", "expect": "東京", "exact": true },
     { "text": "tobermory", "near": "bruce", "expect": "Tobermory" },
     { "text": "elora", "near": "grey", "expect": "Elora" },
     { "text": "owen sound", "near": "grey", "expect": "Owen Sound" },
     { "text": "oudegracht 100", "near": "utrecht", "expect": "100 Oudegracht" },
     { "text": "domtoren", "near": "utrecht", "expect": "Domtoren" },
     { "text": "rynek główny 1", "near": "krakow", "expect": "1 Rynek Główny" },
-    { "text": "wawel", "near": "krakow", "expect": "Wawel" }
+    { "text": "wawel", "near": "krakow", "expect": "Wawel" },
+    { "text": "stazione verona", "near": "verona", "expect": "Verona Porta Nuova" },
+    { "text": "verona station", "near": "verona", "expect": "Verona Porta Nuova" },
+    { "text": "kitchener station", "near": "kw", "expect": "Kitchener", "exact": true, "detail": "126 Weber Street West" },
+    { "text": "wien hauptbahnhof", "near": "kw", "expect": "Wien Hauptbahnhof", "exact": true },
+    { "text": "zürich hb", "near": "kw", "expect": "Zürich Hauptbahnhof" },
+    { "text": "verona porta nuova", "near": "kw", "expect": "Verona Porta Nuova", "exact": true },
+    { "text": "zurich hb", "near": "zurich", "expect": "Zürich Hauptbahnhof", "first": true, "same": ["Zürich HB"] },
+    { "text": "hauptbahnhof", "near": "wien", "expect": "Wien Hauptbahnhof", "exact": true, "first": true, "same": ["Südtiroler Platz – Hauptbahnhof"] }
   ]
 }
