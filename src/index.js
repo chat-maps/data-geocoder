@@ -15,6 +15,8 @@ export const NAMES = "https://files.furfle.com/site/goblin/planet-names-20261218
 
 // How far round `near` to look, with no box given: about 20 km.
 const AROUND = 0.18;
+// How far round it to look next, for an address with none that near: about 300 km.
+const WIDER = 2.7;
 const boxAround = ([x, y], r = AROUND) => {
   const dx = r / Math.cos((y * Math.PI) / 180);
   return [x - dx, y - r, x + dx, y + r];
@@ -76,7 +78,13 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       if (!addr.street) return [];
       // "827 fairfield victoria": maybe a town said last, without a comma; there first.
       const [inTowns, here, named] = await Promise.all([where ? [] : addressesInTown(addr), addressesIn(addr, opts), index.like(main, opts)]);
-      const at = [...inTowns, ...here.filter((a) => !inTowns.some((t) => sameSpot(t, a)))];
+      let at = [...inTowns, ...here.filter((a) => !inTowns.some((t) => sameSpot(t, a)))];
+      // None: further away, round `near` (about 300 km).
+      if (!at.length && !where) at = await addressesIn(addr, { bbox: boxAround(near, WIDER), near }, null, near);
+      // Still none, and the street in more than one word: maybe its last is a town being
+      // typed ("827 fairfield v"): those without it, until the town is found.
+      const words = addr.street.split(/\s+/);
+      if (!at.length && words.length > 1) return suggest([addr.number, ...words.slice(0, -1)].join(" ") + (where ? `, ${where.name}` : ""), { near, bbox: where ? null : bbox, limit });
       const also = poiSuggestions(named, main, near, 2).filter((s) => !at.some((a) => a.label === s.label));
       return [...at.slice(0, limit - also.length), ...also].slice(0, limit);
     }
@@ -104,11 +112,10 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   }
 
   // Addresses numbered as typed on a street starting as typed, in the box, nearest first.
-  async function addressesIn(addr, { bbox, near }, town = null) {
+  // (`from`: say how far each is from there, where it has no town.)
+  async function addressesIn(addr, { bbox, near }, town = null, from = null) {
     const fs = await index.addresses(addr.number, addr.street, { bbox, near });
-    return addressMatches(fs, { ...addr, prefix: true })
-      .sort((a, b) => km(near, [a.lng, a.lat]) - km(near, [b.lng, b.lat]))
-      .map((a) => addressSuggestion(a, town));
+    return nearestFirst(addressMatches(fs, { ...addr, prefix: true }), near).map((a) => addressSuggestion(a, town, from));
   }
   // The same, with the street's last word or two a town ("fairfield victoria", or as far
   // as it's typed, "fairfield vic"): in each town or bigger so called (at most three),
@@ -133,10 +140,13 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   };
 }
 
-// (`place`: the town it was looked for in, which it then says.)
-const addressSuggestion = (a, place = null) => {
+const nearestFirst = (as, near) => as.sort((a, b) => km(near, [a.lng, a.lat]) - km(near, [b.lng, b.lat]));
+// (`place`: the town it was looked for in, which it then says. `from`: with no town,
+// how far it is from there.)
+const addressSuggestion = (a, place = null, from = null) => {
   const [label, town = ""] = a.label.split(/, (?=[^,]+$)/);
-  const where = place ? [place.name, place.context].filter(Boolean).join(", ") : town;
+  const away = from ? `${Math.round(km(from, [a.lng, a.lat])).toLocaleString("en")} km away` : "";
+  const where = place ? [place.name, place.context].filter(Boolean).join(", ") : town || away;
   return { type: "address", label, detail: where, text: place ? `${label}, ${place.name}` : a.label, lngLat: [a.lng, a.lat] };
 };
 const sameSpot = (a, b) => a.label === b.label && km(a.lngLat, b.lngLat) < 0.1;

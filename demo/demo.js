@@ -31,7 +31,7 @@ function show(items) {
     li.addEventListener("mousedown", (e) => { e.preventDefault(); pick(s); });
     return li;
   }));
-  if (!items.length && input.value.trim()) list.replaceChildren(el("li", "muted", "Nothing yet: keep typing."));
+  if (!items.length && input.value.trim()) list.replaceChildren(el("li", "muted", /^\s*\d+[a-z]?\s*$/i.test(input.value) ? "A house number: now its street." : "Nothing yet: keep typing."));
 }
 
 function pick(s) {

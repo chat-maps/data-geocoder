@@ -57,3 +57,13 @@ test("an address with its town said last, no comma, wherever the map is", async 
     assert.deepEqual([s.label, s.detail], ["827 Fairfield Road", "Victoria, British Columbia, Canada"], text);
   }
 });
+
+test("an address with none nearby: further away", async () => {
+  const s = await first("827 f");
+  assert.match(s.detail, /km away$/);
+});
+
+test("an address with a town still being typed after it: the address without it", async () => {
+  const s = await first("327 northlake dr w", { near: [-80.0, 43.3] });
+  assert.equal(s.label, "327 Northlake Drive");
+});
