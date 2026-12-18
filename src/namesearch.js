@@ -111,6 +111,13 @@ export function nameSearch(base, options) {
       if (best) { const top = Math.max(...found.map((f) => f.score)); found = found.filter((f) => f.score === top); }
       return found;
     },
+    /** Places numbered `number`, on any street ("35"): every one of the areas the box
+     *  touches (~160 kB for 35 round Kitchener, ~330 kB for 1), so that the street typed
+     *  next reads nothing more. */
+    async numbered(number, { bbox, near }) {
+      const rows = await inAreas(bbox, near, async (ix, id) => (await ix.search("addr", `${String(number).toLowerCase()} `, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
+      return rows.map(addressFeature).filter((f) => within(f, bbox));
+    },
     /** Places numbered `number` on a street starting as `street` does (by its first
      *  letter: js/core/pins.js addressMatches tells the rest), for "pin 35 dekay". */
     async addresses(number, street, { bbox }) {
