@@ -37,7 +37,12 @@ export function nameSearch(base, options) {
         const top = async () => (await Promise.all(cellsOf(bbox, near).map((c) => ix.search("top", `${c}|${[...q].slice(0, 3).join("")}`, { area: id })))).flatMap((r) => r.rows).filter((x) => nameKeysStartingWith(x, q));
         const cells = localCells(ix, bbox, near);
         if (cells) {
-          const found = await Promise.all(cells.map((c) => ix.search("local", `${c}|${q}`, { area: id, maxBlocks: LOCAL_BLOCKS })));
+          // The cells near `near` first; the rest of the box's only if they have too few.
+          const inCell = (c) => ix.search("local", `${c}|${q}`, { area: id, maxBlocks: LOCAL_BLOCKS });
+          const [first, rest] = nearFirst(cells, near);
+          let found = await Promise.all(first.map(inCell));
+          const shown = found.flatMap((r) => r.rows).filter((r) => +r.flags & 2 && nameKeysStartingWith(r, q)).length;
+          if (rest.length && (shown < NAMES_ENOUGH || found.some((r) => r.more))) found = [...found, ...(await Promise.all(rest.map(inCell)))];
           const more = found.some((r) => r.more);
           return more && n < 3 ? [] : more ? [...found.flatMap((r) => r.rows), ...(await top())] : found.flatMap((r) => r.rows);
         }
@@ -121,9 +126,10 @@ export function nameSearch(base, options) {
       const cells = addressCells(ix, bbox, near);
       const inBox = (rows) => rows.map(addressFeature).filter((f) => within(f, bbox));
       if (!cells) return inBox(await inAreas(bbox, near, async (ix, id) => (await ix.search("addr", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows));
-      const found = inBox(await inCells(ix, cells.slice(0, NEAR_CELLS), "addrcell", said));
-      if (found.length >= ENOUGH || cells.length <= NEAR_CELLS) return found;
-      return [...found, ...inBox(await inCells(ix, cells.slice(NEAR_CELLS), "addrcell", said))];
+      const [first, rest] = nearFirst(cells, near);
+      const found = inBox(await inCells(ix, first, "addrcell", said));
+      if (found.length >= ENOUGH || !rest.length) return found;
+      return [...found, ...inBox(await inCells(ix, rest, "addrcell", said))];
     },
     /** Places numbered `number` on a street starting as `street` does (by its first
      *  letter: js/core/pins.js addressMatches tells the rest), for "pin 35 dekay": those of
@@ -163,16 +169,25 @@ const addressCells = (ix, bbox, near) => {
   return cells.length && cells.length <= ADDRESS_CELLS ? cells : null;
 };
 const ADDRESS_CELLS = 16;
-// For a number alone, the cell round `near` first, and the rest of the box's only if it
-// has fewer than ENOUGH: what's near is likelier what's wanted, and one cell is a few
-// reads, not a few for each (tried with bench/typing.mjs).
-const NEAR_CELLS = 1, ENOUGH = 3;
+// A box's cells (nearest `near` first): those within NEAR_KM of it, read first, and the rest,
+// read only if those have too few (fewer than ENOUGH addresses for a number alone,
+// NAMES_ENOUGH places for a name). What's near is likelier what's wanted, and a few cells
+// are a few reads, not a few for each of up to 16. (Within a distance, not the one cell
+// `near` is in: that one alone loses what's just over its edge, Kitchener City Hall 3 km
+// away for "ki". Tried with bench/typing.mjs: 2 km, 5 and 10.)
+const NEAR_KM = 5, ENOUGH = 3, NAMES_ENOUGH = 8;
+const nearFirst = (cells, near) => {
+  const first = near ? cells.filter((c, i) => i === 0 || kmToBox(near, cellBox(c)) <= NEAR_KM) : cells;
+  return [first, cells.filter((c) => !first.includes(c))];
+};
 // A table's rows under each cell starting `said`, in each area the cell touches, side by side.
 const inCells = async (ix, cells, table, said) => {
   const areas = ix.index.areas || [{ id: "", box: [-180, -90, 180, 90] }];
   const reads = cells.flatMap((c) => areas.filter((a) => meets(a.box, cellBox(c))).map((a) => ix.search(table, `${c}|${said}`, { area: a.id, maxBlocks: NAMED_BLOCKS, partial: true })));
   return (await Promise.all(reads)).flatMap((r) => r.rows);
 };
+// How far a point is from a box, in km (0 inside it).
+const kmToBox = ([x, y], [w, s, e, n]) => Math.hypot(Math.max(w - x, 0, x - e) * Math.cos((y * Math.PI) / 180), Math.max(s - y, 0, y - n)) * 111;
 const meets = ([w, s, e, n], b) => w <= b[2] && e >= b[0] && s <= b[3] && n >= b[1];
 // A map cell's box ("10/x/y": [w, s, e, n]).
 const cellBox = (cell) => {

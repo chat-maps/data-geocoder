@@ -98,3 +98,9 @@ test("a town by its name first only if it's well known or near; one being typed,
     assert.ok((await geo.suggest(text, { near })).slice(0, 3).some((s) => s.type === "place" && s.label === town), text);
   }
 });
+
+test("a number alone: the nearest, also just over a map cell's edge", async () => {
+  const near = [-80.509, 43.452]; // (a kilometre west of a z10 cell's edge, in Kitchener)
+  const s = (await geo.suggest("12", { near })).find((x) => x.type === "address");
+  assert.ok(Math.hypot((s.lngLat[0] - near[0]) * 81, (s.lngLat[1] - near[1]) * 111) < 0.3, s.label);
+});
