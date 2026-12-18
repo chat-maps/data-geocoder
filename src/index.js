@@ -143,11 +143,17 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       }
     }
 
-    const [named, found] = await Promise.all([index.like(main, opts), placesFound()]);
-    const pois = poiSuggestions(named, main, near, limit);
+    // (Here only, a name alone: further away too, with few near.)
+    const [named, found] = await Promise.all([index.like(main, { ...opts, far: true }), placesFound()]);
     // Towns and bigger, a small one only near ("egg": not Egg, Switzerland, from Kitchener);
     // none for what starts with a number ("35": not 35 Ward, Yangon).
     const kept = /^\d/.test(main) ? [] : found.filter((p) => SETTLED.has(p.kind) && (BIG.has(p.kind) || km(near, middle(p.bbox)) <= NEAR_KM));
+    // (A town from the name index that's one of those, so called and in it: once, as the
+    // place index has it, "Owen Sound · city · Ontario, Canada".)
+    const inside = ([x, y], [w, s, e, n]) => x >= w && x <= e && y >= s && y <= n;
+    const found2 = poiSuggestions(named, main, near, limit).filter((s) => !s.settled || !kept.some((p) => loose(p.name) === loose(s.label) && inside(s.lngLat, p.bbox)));
+    // (With none near, those further away: after the places, which are what's likelier meant.)
+    const far = named.some((f) => f.far) ? found2 : [], pois = far.length ? [] : found2;
     const ps = kept.map(placeSuggestion);
     // A city or bigger named just as typed first ("kitchener"), if it's well known or
     // near: not Union, Kentucky over Union Station, from Toronto. One whose name starts
@@ -165,7 +171,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     const room = limit - exact.length - starts.length;
     const keep = Math.min(rest.length, Math.max(2, room - pois.length));
     const shown = pois.slice(0, room - keep);
-    return [...exact, ...shown.slice(0, 1), ...starts, ...shown.slice(1), ...rest.slice(0, keep)].slice(0, limit);
+    return [...exact, ...shown.slice(0, 1), ...starts, ...shown.slice(1), ...rest.slice(0, keep), ...far].slice(0, limit);
   }
 
   // Addresses numbered as typed on a street starting as typed, in the box, nearest first.
@@ -198,7 +204,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   // unless the address says one or it was looked for in one.
   async function withTowns(list) {
     const names = await Promise.all(list.map((s) => index.townOf(s.town).catch(() => null)));
-    return list.map(({ town: _, away = "", where = "", kind = "", ...s }, i) => {
+    return list.map(({ town: _, away = "", where = "", kind = "", settled: __, ...s }, i) => {
       const town = names[i]?.name || "";
       if (s.type === "address") return { ...s, detail: s.detail || town || away };
       if (s.type === "crossing") return { ...s, detail: town };
@@ -226,8 +232,8 @@ const addressSuggestion = (a, place = null, from = null) => {
 };
 const sameSpot = (a, b) => a.label === b.label && km(a.lngLat, b.lngLat) < 0.1;
 const crossingSuggestion = (c, town) => ({ type: "crossing", label: c.label, detail: "", text: c.label, lngLat: [c.lng, c.lat], town });
-// The town of the feature of a pin's name nearest it (namedPins makes one pin of several).
-const townAt = (features, pin) => {
+// The feature of a pin's name nearest it (namedPins makes one pin of several), and its town.
+const nearestNamed = (features, pin) => {
   let best = null, bestD = Infinity;
   for (const f of features) {
     if (f.properties.name !== pin.label && f.properties.alt_name !== pin.label) continue;
@@ -235,8 +241,9 @@ const townAt = (features, pin) => {
     const d = Math.hypot(x - pin.lng, y - pin.lat);
     if (d < bestD) (best = f), (bestD = d);
   }
-  return best?.town;
+  return best;
 };
+const townAt = (features, pin) => nearestNamed(features, pin)?.town;
 const placeSuggestion = (p) => ({ type: "place", label: p.name, detail: [p.kind?.replace(/_/g, " "), p.context].filter(Boolean).join(" · "), text: p.context ? `${p.name}, ${p.context.split(", ")[0]}` : p.name, lngLat: middle(p.bbox), bbox: p.bbox });
 
 // Places by name: one per place, with where it is when it has no address ("near King
@@ -254,5 +261,5 @@ function poiSuggestions(features, typed, near, limit) {
     }
     if (best) streets.set(`${p.lng},${p.lat}`, best.where);
   }
-  return suggestionLines(pins, streets).map((line, i) => ({ type: "poi", label: line.name, detail: line.detail, text: pins[i].label, lngLat: [pins[i].lng, pins[i].lat], town: townAt(features, pins[i]), where: line.where, kind: line.kind }));
+  return suggestionLines(pins, streets).map((line, i) => ({ type: "poi", label: line.name, detail: line.detail, text: pins[i].label, lngLat: [pins[i].lng, pins[i].lat], town: townAt(features, pins[i]), where: line.where, kind: line.kind, settled: SETTLED.has(nearestNamed(features, pins[i])?.properties.place) }));
 }

@@ -14,7 +14,8 @@
 // parts): one of them in the top 3 beside it is shown twice (TWICE).
 //
 //   node bench/typing.mjs [--names URL] [--debounce MS] [--wpm N] [--typos P]
-//                         [--seed N] [--warm] [--fast] [--only TEXT] [--json FILE]
+//                         [--seed N] [--warm] [--fast] [--only TEXT] [--near PLACE]
+//                         [--json FILE]
 //
 // --warm: one geocoder for every query, as one visit with many searches; else a fresh
 //         one (and an empty cache) each, as a first search.
@@ -38,6 +39,7 @@ const { values: opt } = parseArgs({
     warm: { type: "boolean", default: false },
     fast: { type: "boolean", default: false },
     only: { type: "string" },
+    near: { type: "string" },
     trace: { type: "boolean", default: false },
     json: { type: "string" },
   },
@@ -137,6 +139,7 @@ let shared = null;
 const rows = [];
 for (const q of queries) {
   if (opt.only && !q.text.includes(opt.only)) continue;
+  if (opt.near && q.near !== opt.near) continue;
   const net = !opt.warm || !shared ? network() : shared.net;
   const geo = !opt.warm || !shared ? openGeocoder({ names: opt.names, fetch: net.fetchFn }) : shared.geo;
   if (opt.warm) shared = { net, geo };

@@ -65,6 +65,9 @@
     { "text": "wien hauptbahnhof", "near": "kw", "expect": "Wien Hauptbahnhof", "exact": true },
     { "text": "zürich hb", "near": "kw", "expect": "Zürich Hauptbahnhof" },
     { "text": "verona porta nuova", "near": "kw", "expect": "Verona Porta Nuova", "exact": true },
+    { "text": "cn tower", "near": "victoria", "expect": "CN Tower" },
+    { "text": "parliament hill", "near": "victoria", "expect": "Parliament Hill" },
+    { "text": "banff", "near": "toronto", "expect": "Banff", "exact": true },
     { "text": "zurich hb", "near": "zurich", "expect": "Zürich Hauptbahnhof", "first": true, "same": ["Zürich HB"] },
     { "text": "hauptbahnhof", "near": "wien", "expect": "Wien Hauptbahnhof", "exact": true, "first": true, "same": ["Südtiroler Platz – Hauptbahnhof"] }
   ]
