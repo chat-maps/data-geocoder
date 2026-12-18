@@ -74,8 +74,10 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     if (where) { bbox = where.bbox; near = middle(where.bbox); }
     if (!bbox && near) bbox = boxAround(near);
     if (bbox && !near) near = middle(bbox);
-    const placesP = where ? Promise.resolve([]) : placesLike(main, near, limit);
-    if (!bbox) return (await placesP).map(placeSuggestion);
+    // (Towns and bigger by this name: looked for only where they're shown, not for an
+    // address or a crossing.)
+    const placesFound = () => (where ? Promise.resolve([]) : placesLike(main, near, limit));
+    if (!bbox) return (await placesFound()).map(placeSuggestion);
     const opts = { bbox, near };
 
     // A house number alone ("35"): the nearest addresses so numbered, then places whose
@@ -89,8 +91,11 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       return [...at.slice(0, limit - also.length), ...also].slice(0, limit);
     }
     if (addr) {
-      // "827 fairfield victoria": maybe a town said last, without a comma; there first.
-      const [inTowns, here, named] = await Promise.all([where ? [] : addressesInTown(addr), addressesIn(addr, opts), index.like(main, opts)]);
+      const [here, named] = await Promise.all([addressesIn(addr, opts), index.like(main, opts)]);
+      // None here: maybe the street's last word or two are a town said without a comma
+      // ("827 fairfield victoria"). Only then: else every street's last word ("dr", "du",
+      // "str") is looked up as a town, a request or two and up to 200 kB a key.
+      const inTowns = !here.length && !where ? await addressesInTown(addr) : [];
       let at = [...inTowns, ...here.filter((a) => !inTowns.some((t) => sameSpot(t, a)))];
       // None: further away, round `near` (about 300 km).
       if (!at.length && !where) at = await addressesIn(addr, { bbox: boxAround(near, WIDER), near }, null, near);
@@ -117,7 +122,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       }
     }
 
-    const [named, found] = await Promise.all([index.like(main, opts), placesP]);
+    const [named, found] = await Promise.all([index.like(main, opts), placesFound()]);
     const pois = poiSuggestions(named, main, near, limit);
     // Towns and bigger, a small one only near ("egg": not Egg, Switzerland, from Kitchener);
     // none for what starts with a number ("35": not 35 Ward, Yangon).
