@@ -9,6 +9,7 @@ test("an address being typed: its number and as much of the street as there is",
   assert.deepEqual(addressPrefix("12b "), { number: "12b", street: "" });
   assert.equal(addressPrefix("tim hortons"), null);
   assert.equal(addressPrefix("327"), null);
+  assert.deepEqual(addressPrefix("350 5th ave"), { number: "350", street: "5th ave" }); // (a street can start with a number)
 });
 
 test("streets compare without case, dots or their usual short forms", () => {

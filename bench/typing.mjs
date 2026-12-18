@@ -5,7 +5,8 @@
 // search box does. It reports what was read over the network (all of it: the name
 // index and the place index), with a browser's cache in front, in bytes as sent; how
 // long after the last key the final suggestions came; whether what's wanted is in the
-// top 3 then; and whether, once shown, it went away as more was typed (LOST).
+// top 3 then; whether, once shown, it went away as more was typed (LOST); and the
+// keys at which nothing at all was shown (BLANK).
 //
 //   node bench/typing.mjs [--names URL] [--debounce MS] [--wpm N] [--typos P]
 //                         [--seed N] [--warm] [--fast] [--only TEXT] [--json FILE]
@@ -148,6 +149,8 @@ for (const q of queries) {
   const has = (items) => items.slice(0, 3).some((s) => s.label.toLowerCase().includes(q.expect.toLowerCase()));
   const firstAt = shown.findIndex((x) => has(x.items));
   // (Not for a slip, before its backspace: what's typed then isn't the start of the query.)
+  // Blank: nothing at all shown, for what's typed of the query (two characters or more).
+  const blank = shown.filter((x) => q.text.startsWith(x.box) && [...x.box.trim()].length >= 2 && !x.items.length).map((x) => x.box);
   const lost = firstAt < 0 ? [] : shown.slice(firstAt + 1).filter((x) => q.text.startsWith(x.box) && !has(x.items)).map((x) => x.box);
   const answerMs = opt.fast ? 0 : performance.now() - lastAt;
   if (last?.error) throw last.error;
@@ -156,15 +159,15 @@ for (const q of queries) {
   rows.push({
     text: q.text, near: q.near, keys: keys.length, asks: asks.length,
     requests: net.n.requests - before.requests, kB: (net.n.bytes - before.bytes) / 1e3,
-    answerMs, found, lost, top: top.map((s) => `${s.label} · ${s.detail}`),
+    answerMs, found, lost, blank, top: top.map((s) => `${s.label} · ${s.detail}`),
   });
   const r = rows.at(-1);
-  console.log(`${q.text.padEnd(34)} ${String(r.asks).padStart(3)} asks ${String(r.requests).padStart(4)} req ${r.kB.toFixed(0).padStart(6)} kB ${opt.fast ? "" : `${r.answerMs.toFixed(0).padStart(5)} ms `}${found >= 0 ? `#${found + 1}` : "MISS"}${lost.length ? ` LOST at ${lost.map((b) => JSON.stringify(b)).join(", ")}` : ""} | ${r.top[0] ?? "(none)"}`);
+  console.log(`${q.text.padEnd(34)} ${String(r.asks).padStart(3)} asks ${String(r.requests).padStart(4)} req ${r.kB.toFixed(0).padStart(6)} kB ${opt.fast ? "" : `${r.answerMs.toFixed(0).padStart(5)} ms `}${found >= 0 ? `#${found + 1}` : "MISS"}${lost.length ? ` LOST at ${lost.map((b) => JSON.stringify(b)).join(", ")}` : ""}${blank.length ? ` BLANK at ${blank.map((b) => JSON.stringify(b)).join(", ")}` : ""} | ${r.top[0] ?? "(none)"}`);
 }
 
 const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
 const hits = rows.filter((r) => r.found >= 0).length;
 console.log(`\n${rows.length} queries: ${sum("requests")} requests, ${sum("kB").toFixed(0)} kB` +
   (opt.fast ? "" : `, after the last key: median ${median(rows.map((r) => r.answerMs)).toFixed(0)} ms, p90 ${p90(rows.map((r) => r.answerMs)).toFixed(0)} ms`) +
-  `; found in the top 3: ${hits}/${rows.length}; lost while typing: ${rows.filter((r) => r.lost.length).length}`);
+  `; found in the top 3: ${hits}/${rows.length}; lost while typing: ${rows.filter((r) => r.lost.length).length}; keys showing nothing: ${rows.reduce((a, r) => a + r.blank.length, 0)}`);
 if (opt.json) await writeFile(opt.json, JSON.stringify({ opt, rows }, null, 1));

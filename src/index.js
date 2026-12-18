@@ -66,10 +66,11 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     // "…, waterloo": where to look.
     const comma = main.lastIndexOf(",");
     let where = null;
+    const asked = { near, bbox };
     if (comma > 0 && main.slice(comma + 1).trim().length >= 2) {
       [where] = await placesLike(main.slice(comma + 1).trim(), near, 1);
       if (where) main = main.slice(0, comma).trim();
-    }
+    } else if (comma > 0) main = main.slice(0, comma).trim(); // (the town not begun: "327 northlake drive, w")
     if (where) { bbox = where.bbox; near = middle(where.bbox); }
     if (!bbox && near) bbox = boxAround(near);
     if (bbox && !near) near = middle(bbox);
@@ -93,10 +94,16 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       let at = [...inTowns, ...here.filter((a) => !inTowns.some((t) => sameSpot(t, a)))];
       // None: further away, round `near` (about 300 km).
       if (!at.length && !where) at = await addressesIn(addr, { bbox: boxAround(near, WIDER), near }, null, near);
+      // Still none: anywhere, the nearest first, so that there's something while it's
+      // typed on ("827 fairf", from Kitchener: 827 Fairfield Road, Victoria).
+      if (!at.length && !where) at = nearestFirst(addressMatches(await index.anywhere(addr.number, addr.street), { ...addr, prefix: true }), near).map((a) => addressSuggestion(a, null, near));
+      // None in the town said, as far as it's typed ("…, wat": Waterford, say): as if it
+      // weren't said, till it's typed far enough to be the right one.
+      if (!at.length && where) return suggest(main, { ...asked, limit });
       // Still none, and the street in more than one word: maybe its last is a town being
       // typed ("827 fairfield v"): those without it, until the town is found.
       const words = addr.street.split(/\s+/);
-      if (!at.length && words.length > 1) return suggest([addr.number, ...words.slice(0, -1)].join(" ") + (where ? `, ${where.name}` : ""), { near, bbox: where ? null : bbox, limit });
+      if (!at.length && words.length > 1) return suggest([addr.number, ...words.slice(0, -1)].join(" "), { near, bbox, limit });
       const also = poiSuggestions(named, main, near, 2).filter((s) => !at.some((a) => a.label === s.label));
       return [...at.slice(0, limit - also.length), ...also].slice(0, limit);
     }

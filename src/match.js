@@ -69,7 +69,7 @@ const round6 = (x) => Math.round(x * 1e6) / 1e6;
  * house number and as much of the street as there is (maybe ""), or null.
  */
 export function addressPrefix(text) {
-  const m = /^\s*(\d+[a-z]?)\s+([^\d,][^,]*)?$/i.exec(String(text));
+  const m = /^\s*(\d+[a-z]?)\s+([^,]*)?$/i.exec(String(text));
   return m ? { number: m[1].toLowerCase(), street: (m[2] || "").trim() } : null;
 }
 
