@@ -32,6 +32,9 @@ export const LOCAL_ZOOM = 10, LOCAL_MAX = 9;
 // one, rarely two; a country's view, in several (its suggestions are of the cells near
 // the middle anyway: cellsOf).
 export const AREA_MAX = 4;
+// Reads of a file asked for together this near are made as one, the bytes between read
+// too (16 kB: with bench/typing.mjs, 10% fewer requests for 2% more bytes).
+export const GAP = 16384;
 /** An area's id (its place in the list of areas, base 36) as its keys start: "0a~". */
 export const areaKey = (i) => `${i.toString(36).padStart(2, "0")}~`;
 // The tag that says what a place is (the first of these it has).
@@ -118,20 +121,44 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
   const cache = new Map();
   const gunzip = async (bytes) => new Response(new Response(bytes).body.pipeThrough(new DecompressionStream("gzip"))).text();
   const gunzipBytes = async (bytes) => new Uint8Array(await new Response(new Response(bytes).body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-  // `length` bytes at `offset` of a table, from the part that holds them.
+  // `length` bytes at `offset` of a table, from the part that holds them. Reads asked for
+  // together (in one turn of the event loop: each cell's, each area's) are made together:
+  // those of a file less than GAP bytes apart in one request.
+  const queued = new Map(); // file -> [{ at, length, resolve, reject }]
+  const flush = () => {
+    const files = [...queued];
+    queued.clear();
+    for (const [file, reads] of files) {
+      reads.sort((a, b) => a.at - b.at);
+      const runs = [];
+      for (const r of reads) {
+        const run = runs.at(-1);
+        if (run && r.at <= run.end + GAP) run.reads.push(r), (run.end = Math.max(run.end, r.at + r.length));
+        else runs.push({ start: r.at, end: r.at + r.length, reads: [r] });
+      }
+      for (const run of runs) {
+        (async () => {
+          const r = await fetchFn(`${base}/${file}?r=${run.start}-${run.end - run.start}`, { headers: { Range: `bytes=${run.start}-${run.end - 1}` } });
+          if (r.status !== 206) throw new Error(`names: ${file}: HTTP ${r.status}`);
+          const bytes = new Uint8Array(await r.arrayBuffer());
+          traffic.bytes += bytes.length; traffic.requests++;
+          // (Each a copy: decompressing a view can detach its buffer.)
+          for (const x of run.reads) x.resolve(bytes.slice(x.at - run.start, x.at - run.start + x.length));
+        })().catch((err) => { for (const x of run.reads) x.reject(err); });
+      }
+    }
+  };
   const read = (t, offset, length) => {
     let part = t.parts[0];
     for (const p of t.parts) if (p.start <= offset) part = p;
     const file = part.file, at = offset - part.start;
     const key = `${file}|${at}|${length}`;
     if (!cache.has(key)) {
-      const p = (async () => {
-        const r = await fetchFn(`${base}/${file}?r=${at}-${length}`, { headers: { Range: `bytes=${at}-${at + length - 1}` } });
-        if (r.status !== 206) throw new Error(`names: ${file}: HTTP ${r.status}`);
-        const bytes = new Uint8Array(await r.arrayBuffer());
-        traffic.bytes += bytes.length; traffic.requests++;
-        return bytes;
-      })();
+      const p = new Promise((resolve, reject) => {
+        if (!queued.size) setTimeout(flush, 0);
+        if (!queued.has(file)) queued.set(file, []);
+        queued.get(file).push({ at, length, resolve, reject });
+      });
       p.catch(() => cache.delete(key));
       cache.set(key, p);
     }
