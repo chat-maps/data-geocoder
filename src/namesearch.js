@@ -139,8 +139,20 @@ export function nameSearch(base, options) {
         : await inAreas(bbox, null, async (ix, id) => (await ix.search("addr", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
       return rows.map(addressFeature).filter((f) => within(f, bbox));
     },
+    /** Places numbered `number` on a street starting as `street` does, as far as it's
+     *  typed ("827 fairf"), anywhere (the addrall table): for when there are none nearer.
+     *  A few blocks at most: with the street typed, there are rarely more. */
+    async anywhere(number, street) {
+      const ix = await open();
+      const s = plainStreet(street || "");
+      if (!ix.index.tables.addrall || !s) return [];
+      const { rows } = await ix.search("addrall", `${String(number).toLowerCase()} ${s}`, { area: "", maxBlocks: ANYWHERE_BLOCKS, partial: true });
+      return rows.map(addressFeature);
+    },
   };
 }
+
+const ANYWHERE_BLOCKS = 4;
 
 // The box's map cells for the addrcell table (an address under its z10 cell), if it has
 // one and the box isn't too big for it (a town's, or round `near`: a few; not the

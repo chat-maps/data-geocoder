@@ -76,3 +76,9 @@ test("what's near first: no far-off places for a number, nor small far-off ones"
   assert.ok((await geo.suggest("egg", { near: KW })).every((s) => s.type !== "place" || s.detail.includes("Ontario")));
   assert.equal((await first("uptown")).type, "poi");
 });
+
+test("something all the way while an address is typed, from far away if need be", async () => {
+  assert.match((await first("827 fairf")).label, /^827 Fairf/); // (none within 300 km of Kitchener)
+  for (const text of ["327 northlake drive, w", "327 northlake drive, wat"]) assert.equal((await first(text, { near: [-123.37, 48.43] })).label, "327 Northlake Drive", text);
+  assert.equal((await first("350 5th ave", { near: [-73.98, 40.75] })).label, "350 5th Avenue");
+});
