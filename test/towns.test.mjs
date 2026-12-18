@@ -18,16 +18,21 @@ const fromCorner = (p) => { const [cx, cy] = cellCorner(cell(p)); return [String
 const DEKAY = [-80.4985, 43.457], EGG = [-80.5421, 43.4711], TOBERMORY = [-81.6648, 45.2551];
 // Kitchener's station, called just "Kitchener", and a café of its name further off.
 const STATION = [-80.4935, 43.4566], CAFE = [-80.5, 43.45];
+const AIRPORT = [-81.629, 45.223];
 // A tiers row's key: its z6 cell's, under its z4 parent, by the first 4 letters of its key.
 const z6 = `6/${cellOf(TOBERMORY, 6)}`, [, x6, y6] = z6.split("/").map(Number);
 const tierCorner = (p) => { const [cx, cy] = cellCorner(z6); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
 // Each table's rows: [key, ...fields], as tools/goblin-rs writes them (sorted, below).
 const TABLES = {
-  towns: [["0", "Kitchener", "city", e5(KITCHENER[0]), e5(KITCHENER[1])], ["1", "Waterloo", "city", "-8052040", "4346430"]],
+  towns: [["0", "Kitchener", "city", e5(KITCHENER[0]), e5(KITCHENER[1])], ["1", "Waterloo", "city", "-8052040", "4346430"], ["2", "Tobermory", "village", e5(TOBERMORY[0]), e5(TOBERMORY[1])]],
   addr: [["00~35 dekay street", "", "", "", e5(DEKAY[0]), e5(DEKAY[1]), "0"]],
   addrcell: [[`00~${cell(DEKAY)}|35 dekay street`, "", "", "", ...fromCorner(DEKAY), "0"]],
   addrst: [[`00~${cell(DEKAY)}|dekay street`, "", "0", `33,${fromCorner(DEKAY).map((v) => +v - 30).join(",")} 35,${fromCorner(DEKAY).join(",")}`]],
-  tiers: [[`4/${x6 >> 2}/${y6 >> 2}|tobe|${z6}`, "Tobermory", "", "place=village", String(2 | (45 << 2)), "0", "", "", ...tierCorner(TOBERMORY), ""]],
+  // (The village with no Wikidata, its airport with: the airport scores higher.)
+  tiers: [
+    [`4/${x6 >> 2}/${y6 >> 2}|tobe|${z6}`, "Tobermory", "", "place=village", "2", "0", "", "near Highway 6 & Hay Bay Road", ...tierCorner(TOBERMORY), "2"],
+    [`4/${x6 >> 2}/${y6 >> 2}|tobe|${z6}`, "Tobermory Airport", "", "aeroway=aerodrome", String(3 | (21 << 2)), "20", "", "", ...tierCorner(AIRPORT), "2"],
+  ],
   local: [
     [`00~${cell(EGG)}|egg fountain`, "Egg Fountain", "", "amenity=fountain", "2", "0", "", "near Path 2 East", ...fromCorner(EGG), "1"],
     [`00~${cell(STATION)}|kitchener`, "Kitchener", "", "railway=station", String(3 | (40 << 2)), "0", "126 Weber Street West", "", ...fromCorner(STATION), "0"],
@@ -132,8 +137,13 @@ test("a place by name says its town after where it is, before its kind", async (
 
 test("a place 230 km off, with none so called nearer: from the tiers table", async () => {
   const geo = geocoder();
-  const [first] = await geo.suggest("tobermory", { near: KITCHENER });
+  const [first, second] = await geo.suggest("tobermory", { near: KITCHENER });
   assert.equal(first?.label, "Tobermory");
+  // (A village named as typed before its better-known airport; said as what it is, not
+  // "near Highway 6 & Hay Bay Road, Tobermory".)
+  assert.equal(first.detail, "village");
+  assert.equal(second?.label, "Tobermory Airport");
+  assert.equal(second.detail, "Tobermory");
   assert.ok(Math.abs(first.lngLat[0] - TOBERMORY[0]) < 1e-4 && Math.abs(first.lngLat[1] - TOBERMORY[1]) < 1e-4, String(first.lngLat));
   // (Not for what's in the box: "egg fou" is the fountain's, and the box's alone.)
   assert.deepEqual((await geo.suggest("egg fou", { near: KITCHENER })).map((s) => s.label), ["Egg Fountain"]);
