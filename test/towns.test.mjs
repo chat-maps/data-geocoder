@@ -29,23 +29,28 @@ const TABLES = {
   local: [[`00~${cell(EGG)}|egg fountain`, "Egg Fountain", "", "amenity=fountain", "2", "0", "", "near Path 2 East", ...fromCorner(EGG), "1"]],
 };
 
-// The index's files: a table one block (zstd, no dictionary) and one page listing it (gzipped JSON).
-function makeIndex() {
+// The index's files: a table one block (zstd, no dictionary) and one page listing it
+// (gzipped JSON). names-6: its parts as their starts, its lists as their first's offset
+// then each one's first key and length.
+function makeIndex(format = "names-5") {
   const files = new Map(), tables = {};
   for (const [name, rows] of Object.entries(TABLES)) {
     const text = rows.map((r) => r.join("\t")).sort().map((line) => `0\t${line}`).join("\n");
     const block = zstdCompressSync(Buffer.from(text));
     const first = text.split("\t")[1];
-    const page = gzipSync(JSON.stringify([[first, 0, block.length]]));
+    const six = format === "names-6";
+    const page = gzipSync(JSON.stringify(six ? [0, [first, block.length]] : [[first, 0, block.length]]));
     files.set(`${name}.bin`, Buffer.concat([block, page]));
-    tables[name] = { parts: [{ file: `${name}.bin`, start: 0 }], rows: rows.length, levels: 1, pages: [[first, block.length, page.length]] };
+    tables[name] = six
+      ? { starts: [0], rows: rows.length, levels: 1, pages: [block.length, [first, page.length]] }
+      : { parts: [{ file: `${name}.bin`, start: 0 }], rows: rows.length, levels: 1, pages: [[first, block.length, page.length]] };
   }
-  const index = { format: "names-5", kinds: [], areas: [{ id: "00", box: [-180, -90, 180, 90] }], tables };
+  const index = { format, kinds: [], areas: [{ id: "00", box: [-180, -90, 180, 90] }], tables };
   return { files, index };
 }
 
-function geocoder() {
-  const { files, index } = makeIndex();
+function geocoder(format) {
+  const { files, index } = makeIndex(format);
   const fetchFn = async (u, init) => {
     u = String(u);
     if (u.endsWith(".wasm")) return new Response(await readFile(new URL(u)));
@@ -82,6 +87,15 @@ test("addresses, numbered first or street first, say their town", async () => {
     assert.equal(first?.label, "35 Dekay Street", typed);
     assert.equal(first.detail, "Kitchener", typed);
     assert.deepEqual(Object.keys(first).sort(), ["detail", "label", "lngLat", "text", "type"]);
+  }
+});
+
+test("a names-6 build (parts as their starts, lists without each offset): the same suggestions", async () => {
+  const [five, six] = [geocoder("names-5"), geocoder("names-6")];
+  for (const typed of ["35 dekay st", "dekay st 35", "egg fou", "tobermory"]) {
+    const got = await six.suggest(typed, { near: KITCHENER });
+    assert.ok(got.length, typed);
+    assert.deepEqual(got, await five.suggest(typed, { near: KITCHENER }), typed);
   }
 });
 
