@@ -10,10 +10,16 @@ export const PLACES = "https://files.furfle.com/site/places/latest.json";
 // Each byte range read at its own address (?r=…, which the bucket ignores): the browser
 // reads requests for one address one after another, as its cache may answer the next
 // from the last, even when they ask for different ranges.
-const rangeFetch = (fetchFn) => (url, init) => {
-  const range = init?.headers?.Range ?? init?.headers?.range;
-  const m = typeof url === "string" && range && /^bytes=(\d+)-(\d*)$/.exec(range);
-  return fetchFn(m ? `${url}${url.includes("?") ? "&" : "?"}r=${m[1]}-${m[2]}` : url, init);
+// (One wrapper per fetch function: @cldellow/places keeps the index it opened, and the
+// pointer it read, per fetch function, so a new one each search read them again each time.)
+const wrapped = new WeakMap();
+const rangeFetch = (fetchFn) => {
+  if (!wrapped.has(fetchFn)) wrapped.set(fetchFn, (url, init) => {
+    const range = init?.headers?.Range ?? init?.headers?.range;
+    const m = typeof url === "string" && range && /^bytes=(\d+)-(\d*)$/.exec(range);
+    return fetchFn(m ? `${url}${url.includes("?") ? "&" : "?"}r=${m[1]}-${m[2]}` : url, init);
+  });
+  return wrapped.get(fetchFn);
 };
 
 // Codes that are words too ("on", "me"): a region only after a comma ("Waterloo, ON").

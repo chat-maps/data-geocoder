@@ -134,7 +134,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     return nearestFirst(addressMatches(fs, { ...addr, prefix: true }), near).map((a) => addressSuggestion(a, town, from));
   }
   // The same, with the street's last word or two a town ("fairfield victoria", or as far
-  // as it's typed, "fairfield vic"): in each town or bigger so called (at most three),
+  // as it's typed, "fairfield vic"): in each town or bigger so called (at most five),
   // the likeliest first.
   async function addressesInTown(addr) {
     const words = addr.street.split(/\s+/);
@@ -143,7 +143,10 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       const said = words.slice(-k).join(" "), street = words.slice(0, -k).join(" ");
       // (The last word may be the start of the town's name, still being typed: "vic".)
       const fits = (p) => loose(p.name) === loose(said) || (k === 1 && [...said].length >= 3 && loose(p.name).startsWith(loose(said)));
-      tries.push(placesLike(said, null, 8).then((ps) => Promise.all(ps.filter((p) => SETTLED.has(p.kind) && fits(p)).slice(0, 3)
+      // (The first three, and the next two big ones: so that villages named just so,
+      // "victor", don't keep out the city it's the start of, Victoria.)
+      const firstAndBig = (ps) => [...ps.slice(0, 3), ...ps.slice(3).filter((p) => BIG.has(p.kind)).slice(0, 2)];
+      tries.push(placesLike(said, null, 8).then((ps) => Promise.all(firstAndBig(ps.filter((p) => SETTLED.has(p.kind) && fits(p)))
         .map((p) => addressesIn({ number: addr.number, street }, { bbox: p.bbox, near: middle(p.bbox) }, p)))));
     }
     return (await Promise.all(tries)).flat(2);

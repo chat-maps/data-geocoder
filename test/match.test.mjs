@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers } from "../src/match.js";
-import { regionOfCode } from "../src/places.js";
+import { regionOfCode, searchPlaces } from "../src/places.js";
 
 test("an address being typed: its number and as much of the street as there is", () => {
   assert.deepEqual(addressPrefix("327 northlake dr"), { number: "327", street: "northlake dr" });
@@ -34,4 +34,12 @@ test("two streets said to meet", () => {
 test("a region's code alone, unless it's a word too", () => {
   assert.equal(regionOfCode("bc"), "british columbia");
   assert.equal(regionOfCode("on"), null);
+});
+
+test("the place index's pointer read once, not each search", async () => {
+  let reads = 0;
+  const fetchFn = async () => { reads++; return new Response("", { status: 404 }); }; // (no index: no places)
+  assert.deepEqual(await searchPlaces("victoria", { fetch: fetchFn, index: "https://example.invalid/latest.json" }), []);
+  assert.deepEqual(await searchPlaces("victor", { fetch: fetchFn, index: "https://example.invalid/latest.json" }), []);
+  assert.equal(reads, 1);
 });

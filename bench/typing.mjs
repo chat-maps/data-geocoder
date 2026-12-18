@@ -3,8 +3,9 @@
 // as someone would, into one search box. Each keystroke asks for suggestions (unless
 // the next comes within the debounce), without waiting for the last to answer, as a
 // search box does. It reports what was read over the network (all of it: the name
-// index and the place index), with a browser's cache in front, as the files say they
-// may be kept a year, in bytes as sent, and how long after the last key the final suggestions came.
+// index and the place index), with a browser's cache in front, in bytes as sent; how
+// long after the last key the final suggestions came; whether what's wanted is in the
+// top 3 then; and whether, once shown, it went away as more was typed (LOST).
 //
 //   node bench/typing.mjs [--names URL] [--debounce MS] [--wpm N] [--typos P]
 //                         [--seed N] [--warm] [--fast] [--only TEXT] [--json FILE]
@@ -73,7 +74,9 @@ function keystrokes(text) {
 const wire = (body, enc) => enc === "br" ? brotliCompressSync(Buffer.from(body), { params: { [zlib.BROTLI_PARAM_QUALITY]: 4 } }).length
   : enc === "gzip" ? gzipSync(Buffer.from(body)).length : body.byteLength;
 
-// The network, with a browser's cache: a read of a URL and range already read is free.
+// The network, with a browser's cache: a read of a URL and range already read is free,
+// unless the file says not to keep it, or the read not to use what's kept (no-cache:
+// the place index's pointer), when it's asked again (a request, but no body: unchanged).
 const fileFetch = (u) => readFile(new URL(u)).then((b) => new Response(b));
 function network() {
   const seen = new Map();
@@ -83,12 +86,18 @@ function network() {
     if (u.startsWith("file:")) return fileFetch(u);
     const range = init?.headers?.Range ?? init?.headers?.range ?? "";
     const key = `${u} ${range}`;
+    if (seen.has(key) && (seen.get(key).ask || init?.cache === "no-cache")) {
+      const { body, status, headers } = await seen.get(key);
+      n.requests++;
+      return new Response(body.slice(0), { status, headers });
+    }
     if (!seen.has(key)) {
       const p = (async () => {
         const t0 = performance.now();
         const r = await fetch(u, init);
         const body = await r.arrayBuffer();
         n.requests++; n.bytes += wire(body, r.headers.get("content-encoding")); n.ms += performance.now() - t0;
+        if (/no-cache|no-store/.test(r.headers.get("cache-control") || "")) p.ask = true;
         return { body, status: r.status, headers: [...r.headers] };
       })();
       p.catch(() => seen.delete(key));
@@ -117,20 +126,29 @@ for (const q of queries) {
   // A keystroke asks unless the next comes within the debounce; the last always does.
   const asks = keys.filter((k, i) => i === keys.length - 1 || keys[i + 1].t - k.t >= debounce);
   let last = null, lastAt = 0;
+  // What the box showed as typed: each answer, if nothing was asked after it meanwhile.
+  const shown = [];
   const t0 = performance.now();
   if (opt.fast) {
-    for (const k of asks) last = await geo.suggest(k.box, { near });
+    for (const k of asks) shown.push({ box: k.box, items: (last = await geo.suggest(k.box, { near })) });
   } else {
-    let pending = [];
+    let pending = [], asked = 0;
     for (const k of asks) {
       const wait = t0 + k.t + debounce - performance.now();
       if (wait > 0) await sleep(wait);
+      const n = ++asked;
       const p = geo.suggest(k.box, { near }).catch((e) => ({ error: e }));
+      p.then((items) => n === asked && !items.error && shown.push({ box: k.box, items }));
       pending.push(p);
       if (k === asks.at(-1)) { lastAt = performance.now(); last = await p; }
     }
     await Promise.all(pending);
   }
+  // Lost: what's wanted shown (in the top 3), then not, as more was typed.
+  const has = (items) => items.slice(0, 3).some((s) => s.label.toLowerCase().includes(q.expect.toLowerCase()));
+  const firstAt = shown.findIndex((x) => has(x.items));
+  // (Not for a slip, before its backspace: what's typed then isn't the start of the query.)
+  const lost = firstAt < 0 ? [] : shown.slice(firstAt + 1).filter((x) => q.text.startsWith(x.box) && !has(x.items)).map((x) => x.box);
   const answerMs = opt.fast ? 0 : performance.now() - lastAt;
   if (last?.error) throw last.error;
   const top = last.slice(0, 3);
@@ -138,15 +156,15 @@ for (const q of queries) {
   rows.push({
     text: q.text, near: q.near, keys: keys.length, asks: asks.length,
     requests: net.n.requests - before.requests, kB: (net.n.bytes - before.bytes) / 1e3,
-    answerMs, found, top: top.map((s) => `${s.label} · ${s.detail}`),
+    answerMs, found, lost, top: top.map((s) => `${s.label} · ${s.detail}`),
   });
   const r = rows.at(-1);
-  console.log(`${q.text.padEnd(34)} ${String(r.asks).padStart(3)} asks ${String(r.requests).padStart(4)} req ${r.kB.toFixed(0).padStart(6)} kB ${opt.fast ? "" : `${r.answerMs.toFixed(0).padStart(5)} ms `}${found >= 0 ? `#${found + 1}` : "MISS"} | ${r.top[0] ?? "(none)"}`);
+  console.log(`${q.text.padEnd(34)} ${String(r.asks).padStart(3)} asks ${String(r.requests).padStart(4)} req ${r.kB.toFixed(0).padStart(6)} kB ${opt.fast ? "" : `${r.answerMs.toFixed(0).padStart(5)} ms `}${found >= 0 ? `#${found + 1}` : "MISS"}${lost.length ? ` LOST at ${lost.map((b) => JSON.stringify(b)).join(", ")}` : ""} | ${r.top[0] ?? "(none)"}`);
 }
 
 const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
 const hits = rows.filter((r) => r.found >= 0).length;
 console.log(`\n${rows.length} queries: ${sum("requests")} requests, ${sum("kB").toFixed(0)} kB` +
   (opt.fast ? "" : `, after the last key: median ${median(rows.map((r) => r.answerMs)).toFixed(0)} ms, p90 ${p90(rows.map((r) => r.answerMs)).toFixed(0)} ms`) +
-  `; found in the top 3: ${hits}/${rows.length}`);
+  `; found in the top 3: ${hits}/${rows.length}; lost while typing: ${rows.filter((r) => r.lost.length).length}`);
 if (opt.json) await writeFile(opt.json, JSON.stringify({ opt, rows }, null, 1));
