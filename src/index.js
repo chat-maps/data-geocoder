@@ -143,8 +143,12 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       }
     }
 
-    // (Here only, a name alone: further away too, with few near.)
-    const [named, found] = await Promise.all([index.like(main, { ...opts, far: true }), placesFound()]);
+    // (Here only, a name alone: further away too, with few near.) A town's station, said
+    // with a word for one ("kitchener station", "stazione verona", "zürich hb"): looked
+    // for too, as stations are called after their town, not with the word.
+    const station = stationQuery(main);
+    const [named, found, stations] = await Promise.all([index.like(main, { ...opts, far: true }), placesFound(), station ? stationsCalled(station, main, opts) : []]);
+    const others = await (async () => {
     // Towns and bigger, a small one only near ("egg": not Egg, Switzerland, from Kitchener);
     // none for what starts with a number ("35": not 35 Ward, Yangon).
     const kept = /^\d/.test(main) ? [] : found.filter((p) => SETTLED.has(p.kind) && (BIG.has(p.kind) || km(near, middle(p.bbox)) <= NEAR_KM));
@@ -172,6 +176,29 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     const keep = Math.min(rest.length, Math.max(2, room - pois.length));
     const shown = pois.slice(0, room - keep);
     return [...exact, ...shown.slice(0, 1), ...starts, ...shown.slice(1), ...rest.slice(0, keep), ...far].slice(0, limit);
+    })();
+    if (!stations.length) return others;
+    // The word typed out (or a short one whole, "hb"): the stations first, unless something
+    // is called just as typed ("union station": Union Station, not the subway's Union).
+    // Begun ("kitchener st", a street maybe): after the rest.
+    const also = others.filter((o) => !stations.some((s) => s.label === o.label && km(s.lngLat, o.lngLat) < 0.5));
+    const first = station.sure && !others.some((o) => loose(o.label) === loose(main));
+    return (first ? [...stations.slice(0, 2), ...also] : [...also, ...stations]).slice(0, limit);
+  }
+
+  // Stations called `name` or starting so ("verona": Verona Porta Nuova; as typed so far,
+  // when it's typed after the word: "stazione ver"), in the box or
+  // (none there) further away: one named as typed first ("Union Station"), then one named
+  // just `name` ("Union"), then the best known, then the nearest. (A station's platforms
+  // and entrances, of its name and close by, are one.)
+  async function stationsCalled({ name, begun }, typed, { bbox, near }) {
+    const q = loose(name), all = loose(typed);
+    const fs = (await index.like(name, { bbox, near, far: true })).filter((f) => isStation(f.properties) && (loose(f.properties.name) === q || loose(f.properties.name).startsWith(begun ? q : `${q} `)));
+    const best = (s) => nearestNamed(fs, { label: s.text, lng: s.lngLat[0], lat: s.lngLat[1] });
+    return poiSuggestions(fs, name, near, 8)
+      .map((s) => ({ s, typed: loose(s.text) === all, exact: loose(s.text) === q, qrank: best(s)?.qrank || 0, km: km(near, s.lngLat) }))
+      .sort((a, b) => b.typed - a.typed || b.exact - a.exact || b.qrank - a.qrank || a.km - b.km)
+      .map((x) => x.s);
   }
 
   // Addresses numbered as typed on a street starting as typed, in the box, nearest first.
@@ -219,6 +246,33 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     traffic: async () => ({ ...(await index.traffic()) }),
   };
 }
+
+// Words for a railway station, after its town's name ("kitchener station", "zürich hb")
+// or before it ("stazione verona", "gare de lyon"), as loose() writes them.
+const STATION_AFTER = ["station", "stn", "hauptbahnhof", "hbf", "hb", "bahnhof", "bhf", "gare", "stazione", "estacion", "estacao", "stacja", "dworzec", "nadrazi"];
+const STATION_BEFORE = new Set(["station", "stazione", "gare", "bahnhof", "estacion", "estacao", "stacja", "dworzec", "nadrazi"]);
+const STATION_SHORT = new Set(["stn", "hbf", "hb", "bhf"]); // (whole as typed: sure)
+const OF = new Set(["de", "di", "du", "del", "della", "do", "da", "d"]);
+/** A station asked for by a word for one and a name: { name, sure, begun } (sure: the word
+ *  typed out, or a short one whole; else just begun, "kitchener st"; begun: the name after
+ *  the word, maybe still being typed, "stazione ver"), or null. */
+export function stationQuery(text) {
+  const words = loose(text).split(" ").filter(Boolean);
+  if (words.length < 2) return null;
+  const last = words.at(-1);
+  const after = last.length >= 2 && STATION_AFTER.find((w) => w.startsWith(last));
+  if (after) {
+    // ("kitchener train station", "railway station")
+    const name = words.slice(0, -1).filter((w, i, ws) => !(i === ws.length - 1 && ws.length > 1 && (w === "train" || w === "railway"))).join(" ");
+    if ([...name].length >= 3) return { name, sure: last.length >= 3 || STATION_SHORT.has(last) };
+  }
+  if (STATION_BEFORE.has(words[0])) {
+    const name = words.slice(OF.has(words[1]) ? 2 : 1).join(" ");
+    if ([...name].length >= 3) return { name, sure: true, begun: true };
+  }
+  return null;
+}
+const isStation = (p) => p.railway === "station" || p.railway === "halt" || p.public_transport === "station";
 
 const nearestFirst = (as, near) => as.sort((a, b) => km(near, [a.lng, a.lat]) - km(near, [b.lng, b.lat]));
 // (`place`: the town it was looked for in, which it then says; else the town its address

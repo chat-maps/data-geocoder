@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { gzipSync, zstdCompressSync } from "node:zlib";
-import { openGeocoder } from "../src/index.js";
+import { openGeocoder, stationQuery } from "../src/index.js";
 import { cellOf, cellCorner, streetAddresses, fieldsOfTable, LOCAL_ZOOM } from "../src/names.js";
 import { streetFirst } from "../src/match.js";
 
@@ -16,6 +16,8 @@ const e5 = (v) => String(Math.round(v * 1e5));
 const fromCorner = (p) => { const [cx, cy] = cellCorner(cell(p)); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
 
 const DEKAY = [-80.4985, 43.457], EGG = [-80.5421, 43.4711], TOBERMORY = [-81.6648, 45.2551];
+// Kitchener's station, called just "Kitchener", and a café of its name further off.
+const STATION = [-80.4935, 43.4566], CAFE = [-80.5, 43.45];
 // A tiers row's key: its z6 cell's, under its z4 parent, by the first 4 letters of its key.
 const z6 = `6/${cellOf(TOBERMORY, 6)}`, [, x6, y6] = z6.split("/").map(Number);
 const tierCorner = (p) => { const [cx, cy] = cellCorner(z6); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
@@ -26,7 +28,11 @@ const TABLES = {
   addrcell: [[`00~${cell(DEKAY)}|35 dekay street`, "", "", "", ...fromCorner(DEKAY), "0"]],
   addrst: [[`00~${cell(DEKAY)}|dekay street`, "", "0", `33,${fromCorner(DEKAY).map((v) => +v - 30).join(",")} 35,${fromCorner(DEKAY).join(",")}`]],
   tiers: [[`4/${x6 >> 2}/${y6 >> 2}|tobe|${z6}`, "Tobermory", "", "place=village", String(2 | (45 << 2)), "0", "", "", ...tierCorner(TOBERMORY), ""]],
-  local: [[`00~${cell(EGG)}|egg fountain`, "Egg Fountain", "", "amenity=fountain", "2", "0", "", "near Path 2 East", ...fromCorner(EGG), "1"]],
+  local: [
+    [`00~${cell(EGG)}|egg fountain`, "Egg Fountain", "", "amenity=fountain", "2", "0", "", "near Path 2 East", ...fromCorner(EGG), "1"],
+    [`00~${cell(STATION)}|kitchener`, "Kitchener", "", "railway=station", String(3 | (40 << 2)), "0", "126 Weber Street West", "", ...fromCorner(STATION), "0"],
+    [`00~${cell(CAFE)}|kitchener cafe`, "Kitchener Cafe", "", "amenity=cafe", "2", "0", "", "near King Street", ...fromCorner(CAFE), "0"],
+  ],
 };
 
 // The index's files: a table one block (zstd, no dictionary) and one page listing it
@@ -97,6 +103,25 @@ test("a names-6 build (parts as their starts, lists without each offset): the sa
     assert.ok(got.length, typed);
     assert.deepEqual(got, await five.suggest(typed, { near: KITCHENER }), typed);
   }
+});
+
+test("a station asked for by a word for one, after its town's name or before it", () => {
+  assert.deepEqual(stationQuery("kitchener station"), { name: "kitchener", sure: true });
+  assert.deepEqual(stationQuery("kitchener train station"), { name: "kitchener", sure: true });
+  assert.deepEqual(stationQuery("kitchener st"), { name: "kitchener", sure: false }); // (a street, maybe)
+  assert.deepEqual(stationQuery("zürich hb"), { name: "zurich", sure: true });
+  assert.deepEqual(stationQuery("stazione di ver"), { name: "ver", sure: true, begun: true });
+  assert.equal(stationQuery("kitchener s"), null);
+  assert.equal(stationQuery("tim hortons"), null);
+});
+
+test("a town's station, said with a word for one: the station called after the town", async () => {
+  const geo = geocoder();
+  const [first] = await geo.suggest("kitchener station", { near: KITCHENER });
+  assert.equal(first?.label, "Kitchener");
+  assert.equal(first.detail, "126 Weber Street West, Kitchener");
+  // (The word begun, a street's maybe: the station after what else is so called.)
+  assert.deepEqual((await geo.suggest("kitchener st", { near: KITCHENER })).map((s) => s.label).at(-1), "Kitchener");
 });
 
 test("a place by name says its town after where it is, before its kind", async () => {
