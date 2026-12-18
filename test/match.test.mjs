@@ -25,6 +25,12 @@ test("addresses on a street that starts as typed, one each", () => {
   assert.deepEqual(addressMatches(fs, { number: "327", street: "north", prefix: true }).map((a) => a.label), ["327 Northfield Drive East", "327 Northlake Drive"]);
 });
 
+test("an address written two ways is one; the same number and street far apart, two", () => {
+  const at = (n, street, x) => ({ type: "Feature", properties: { "addr:housenumber": n, "addr:street": street }, geometry: { type: "Point", coordinates: [x, 43] } });
+  const fs = [at("100", "Queen St W", -79.384), at("100", "Queen Street West", -79.383), at("100", "Queen Street West", -80.5)];
+  assert.deepEqual(addressMatches(fs, { number: "100", street: "queen st w", prefix: true }).map((a) => a.label), ["100 Queen Street West", "100 Queen Street West"]);
+});
+
 test("two streets said to meet", () => {
   assert.deepEqual(crossingIn("king & university"), { a: "king", b: "university" });
   assert.deepEqual(crossingIn("erb at westmount"), { a: "erb", b: "westmount" });
