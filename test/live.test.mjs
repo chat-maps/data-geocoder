@@ -89,3 +89,12 @@ test("an address found near reads nothing of the place index", async () => {
   assert.equal((await g.suggest("327 northlake dr", { near: KW }))[0].label, "327 Northlake Drive");
   assert.deepEqual(places, []);
 });
+
+test("a town by its name first only if it's well known or near; one being typed, among the first", async () => {
+  const toronto = [-79.38, 43.65], london = [-0.12, 51.51];
+  assert.notEqual((await first("union", { near: toronto })).type, "place"); // (Union Station, not Union, Kentucky)
+  assert.equal((await first("london", { near: [2.35, 48.86] })).label, "London");
+  for (const [text, near, town] of [["kitch", toronto, "Kitchener"], ["manc", london, "Manchester"]]) {
+    assert.ok((await geo.suggest(text, { near })).slice(0, 3).some((s) => s.type === "place" && s.label === town), text);
+  }
+});

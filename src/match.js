@@ -84,6 +84,7 @@ const plain = (s) => ` ${String(s).normalize("NFKD").replace(/\p{M}+/gu, "").toL
  * With no match, a street whose name differs only by its type matches
  * ("Central Spur Rd" finds OSM's "Central Spur").
  */
+const SAME_KM = 1;
 export function addressMatches(features, { number, street, prefix = false }) {
   const want = streetKey(street);
   // (A last word typed in full and shortened, "north" as "n", is a whole word: not the
@@ -92,9 +93,18 @@ export function addressMatches(features, { number, street, prefix = false }) {
   const start = [" " + want.trim() + (streetKey(last).trim() !== last ? " " : ""), " " + plain(street).trim()];
   const fits = prefix ? (name) => streetKey(name).startsWith(start[0]) || plain(name).startsWith(start[1]) : (name) => streetKey(name).includes(want);
   const numbered = features.filter((f) => houseNumbers(f.properties?.["addr:housenumber"]).includes(number) && f.properties["addr:street"] && f.geometry);
+  // (A street however it's written, "Queen St W" or "Queen Street West", is one: the same
+  // number on it within SAME_KM is one place, written whichever way is longest.)
   const on = (fit) => {
-    const byStreet = new Map(); // street -> its features
-    for (const f of numbered) if (fit(f.properties["addr:street"])) byStreet.set(f.properties["addr:street"], [...(byStreet.get(f.properties["addr:street"]) || []), f]);
+    const byStreet = new Map(); // street, as a key, and where -> its features
+    for (const f of numbered) {
+      if (!fit(f.properties["addr:street"])) continue;
+      const key = streetKey(f.properties["addr:street"]);
+      const [x, y] = middle(f.geometry);
+      let at = [...byStreet.keys()].find((k) => k.key === key && Math.hypot((k.x - x) * Math.cos((y * Math.PI) / 180), k.y - y) * 111 < SAME_KM);
+      if (!at) byStreet.set((at = { key, x, y }), []);
+      byStreet.get(at).push(f);
+    }
     return byStreet;
   };
   let byStreet = on(fits);
@@ -109,7 +119,9 @@ export function addressMatches(features, { number, street, prefix = false }) {
     const towns = [...new Set(fs.map((f) => f.properties["addr:city"]).filter(Boolean))];
     for (const town of towns.length > 1 ? towns : [null]) {
       const mine = town ? fs.filter((f) => f.properties["addr:city"] === town) : fs;
-      places.push({ f: mine.find((f) => f.geometry.type === "Point") || mine[0], town });
+      const longest = (fs) => fs.reduce((a, b) => (b.properties["addr:street"].length > a.properties["addr:street"].length ? b : a));
+      const points = mine.filter((f) => f.geometry.type === "Point");
+      places.push({ f: longest(points.length ? points : mine), town });
     }
   }
   const showTown = places.some((x) => x.town);

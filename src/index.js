@@ -30,6 +30,11 @@ const SETTLED = new Set(["country", "region", "state", "province", "county", "ci
 // Of those, the big ones: worth suggesting however far away. Smaller ones, only near.
 const BIG = new Set(["country", "region", "state", "province", "county", "city", "megacity"]);
 const NEAR_KM = 100;
+// How well known a place is (its QRank, in tenths of a power of ten: the place index's q):
+// enough to be first anywhere by its name alone (London, Paris, Manchester: 60 and up;
+// Union, Kentucky 44); or, within NEAR_KM, enough to be first by name (Kitchener, 53;
+// Waterloo, 51), and to come second as its name's typed, within STARTS_KM.
+const KNOWN = 58, LOCAL_KNOWN = 50, STARTS_KM = 1000;
 
 /**
  * @typedef {object} Suggestion
@@ -128,15 +133,23 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     // none for what starts with a number ("35": not 35 Ward, Yangon).
     const kept = /^\d/.test(main) ? [] : found.filter((p) => SETTLED.has(p.kind) && (BIG.has(p.kind) || km(near, middle(p.bbox)) <= NEAR_KM));
     const ps = kept.map(placeSuggestion);
-    // The likeliest city or bigger named just as typed first ("kitchener"); then what's
-    // in the box ("uptown": Waterloo's, before Mississauga's); then the other places, at
-    // least two kept for them.
+    // A city or bigger named just as typed first ("kitchener"), if it's well known or
+    // near: not Union, Kentucky over Union Station, from Toronto. One whose name starts
+    // as typed ("kitch", "manc") second, after the best of what's near, if it's as well
+    // known and not too far. Then what's in the box ("uptown": Waterloo's, before
+    // Mississauga's); then the other places, at least two kept for them.
     const q = loose(main);
-    const exact = ps.filter((p, i) => BIG.has(kept[i].kind) && loose(p.label) === q).slice(0, 1);
-    const rest = ps.filter((p) => !exact.includes(p));
-    const room = limit - exact.length;
+    const away = (p) => km(near, middle(p.bbox));
+    const exactI = kept.findIndex((p, i) => BIG.has(p.kind) && loose(ps[i].label) === q && (p.q >= KNOWN || (p.q >= LOCAL_KNOWN && away(p) <= NEAR_KM)));
+    const exact = exactI >= 0 ? [ps[exactI]] : [];
+    const startsI = exact.length || [...q].length < 3 ? -1
+      : kept.findIndex((p, i) => BIG.has(p.kind) && loose(ps[i].label).startsWith(q) && p.q >= LOCAL_KNOWN && away(p) <= STARTS_KM);
+    const starts = startsI >= 0 ? [ps[startsI]] : [];
+    const rest = ps.filter((p) => !exact.includes(p) && !starts.includes(p));
+    const room = limit - exact.length - starts.length;
     const keep = Math.min(rest.length, Math.max(2, room - pois.length));
-    return [...exact, ...pois.slice(0, room - keep), ...rest.slice(0, keep)].slice(0, limit);
+    const shown = pois.slice(0, room - keep);
+    return [...exact, ...shown.slice(0, 1), ...starts, ...shown.slice(1), ...rest.slice(0, keep)].slice(0, limit);
   }
 
   // Addresses numbered as typed on a street starting as typed, in the box, nearest first.
