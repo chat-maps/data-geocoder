@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // A sidecar's name index (tools/goblin/names.mjs, #334): sorted keys in zstd
 // blocks, read by byte range, so a name or an address is found by reading a block or
 // two, not the tiles. Every key starts with its area's ("0a~": a part of the planet,

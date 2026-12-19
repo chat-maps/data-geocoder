@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // How names are compared (chat-maps/website js/core/filters.js; tools/goblin-rs's
 // themes.rs builds the name index's keys the same way). Apostrophes go without a
 // space, so "McDonald's" reads as "mcdonalds". Accents go from Latin, Greek and

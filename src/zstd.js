@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // zstd frames decompressed with a dictionary, in the browser (the name index's blocks,
 // #334): js/goblin/zstddec.wasm, zstd's own decoder, built by tools/zstd/build.sh.
 

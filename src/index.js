@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // Geocoding as you type, from static files read by byte range: addresses ("327
 // northlake dr"), places by name ("egg fountain", "tim hortons") and where two streets
 // meet ("king & university") from a planet build's name index, and towns, regions and

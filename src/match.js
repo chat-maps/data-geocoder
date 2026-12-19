@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // Matching what's typed against what the name index found: addresses ("35 Dekay St"),
 // places by name, and where two streets meet. (From chat-maps/website js/core/pins.js,
 // where these are the map's pins.)

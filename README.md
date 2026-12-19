@@ -47,4 +47,4 @@ npm run test:live
 
 ## Licence
 
-AGPL-3.0-only, as chat-maps/website, which this code comes from.
+MIT.
