@@ -68,6 +68,12 @@ test("a name with its town said last, no comma, from far away (or as far as the 
   }
 });
 
+test("a last word that's only the start of a far-off village's name: not taken as that village", async () => {
+  // ("blue jaye" from Kitchener: not "blue" round Jayena, Spain.)
+  const all = await geo.suggest("blue jaye", { near: KW });
+  assert.ok(all.every((s) => Math.abs(s.lngLat[0] - KW[0]) < 30), all.map((s) => `${s.label}, ${s.detail}`).join("; "));
+});
+
 test("a town, and a region by its code", async () => {
   assert.deepEqual([(await first("kitchener")).label, (await first("kitchener")).detail], ["Kitchener", "city · Ontario, Canada"]);
   assert.equal((await first("bc")).label, "British Columbia");
