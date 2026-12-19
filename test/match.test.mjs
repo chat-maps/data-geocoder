@@ -1,7 +1,7 @@
 // Unit tests for src/match.js and the parts of src/index.js that read nothing. Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers, nameSuggestions, otherOrdinalLetter } from "../src/match.js";
+import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers, nameSuggestions, otherOrdinalLetter, streetLookup, streetStarts } from "../src/match.js";
 import { regionOfCode, searchPlaces } from "../src/places.js";
 
 test("an address being typed: its number and as much of the street as there is", () => {
@@ -66,4 +66,14 @@ test("many places by a name, quickly: each looked for among its own name's, not 
   const t0 = performance.now();
   assert.equal(nameSuggestions(fs, "central", 8).length, 8);
   assert.ok(performance.now() - t0 < 1000, `${Math.round(performance.now() - t0)} ms`);
+});
+
+test("a street as far as it's typed: what to look it up by, and whether a name fits", () => {
+  assert.equal(streetLookup("queen st w"), "queen");
+  assert.equal(streetLookup("northlake drive"), "northlake");
+  assert.equal(streetLookup("st clair ave"), "st clair");
+  assert.equal(streetLookup("blue jaye l"), "blue jaye l");
+  assert.ok(streetStarts("queen st w")("Queen Street West"));
+  assert.ok(streetStarts("blue jaye l")("Blue Jaye Lane"));
+  assert.ok(!streetStarts("queen st w")("Queen Street East"));
 });

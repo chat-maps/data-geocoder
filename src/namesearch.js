@@ -3,7 +3,7 @@
 // features js/core/pins.js picks among, as from js/core/data.js's queries, but read
 // from a block or two of the index instead of every tile of the area. Each area of the
 // index the map's box touches (js/goblin/names.js areasFor) is searched, side by side.
-import { otherOrdinalLetter } from "./match.js";
+import { otherOrdinalLetter, streetLookup, streetStarts } from "./match.js";
 import { openNames, nameFeature, addressFeature, streetAddresses, cellsOf, cellOf, likeliest, tierKeys, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
 import { norm } from "./normalize.js";
 
@@ -208,6 +208,24 @@ export function nameSearch(base, options) {
       const rows = (await Promise.all([letter, ...(other && other !== letter ? [other] : [])].map(look))).flat();
       return rows.map(addressFeature).filter((f) => within(f, bbox));
     },
+    /** Streets in the box whose names start as `street` does, as far as it's typed ("blue
+     *  jaye l", "queen st w"), whatever their numbers: for an address with no such number
+     *  mapped. Each street once a town (its piece nearest `near`), the nearest first. From
+     *  STREET_LETTERS typed: fewer are too many to read. */
+    async streetsNamed(street, { bbox, near }) {
+      const said = streetLookup(street);
+      if ([...said.replace(/ /g, "")].length < STREET_LETTERS || !bbox) return [];
+      const fits = streetStarts(street);
+      const rows = await inAreas(bbox, near, async (ix, id) => (await ix.search("names", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
+      const at = (f) => f.geometry.coordinates;
+      const away = (f) => (near ? Math.hypot((at(f)[0] - near[0]) * Math.cos((near[1] * Math.PI) / 180), at(f)[1] - near[1]) : 0);
+      const one = new Map();
+      for (const f of rows.filter((r) => r.kind.startsWith("highway=") && fits(r.name)).map(nameFeature).filter((f) => within(f, bbox))) {
+        const k = `${f.properties.name}|${f.town || ""}`;
+        if (!one.has(k) || away(f) < away(one.get(k))) one.set(k, f);
+      }
+      return [...one.values()].sort((a, b) => away(a) - away(b));
+    },
     /** Places numbered `number` on a street starting as `street` does, as far as it's
      *  typed ("827 fairf"), anywhere (the addrall table): for when there are none nearer.
      *  A few blocks at most: with the street typed, there are rarely more. */
@@ -221,7 +239,7 @@ export function nameSearch(base, options) {
   };
 }
 
-const ANYWHERE_BLOCKS = 4;
+const ANYWHERE_BLOCKS = 4, STREET_LETTERS = 4;
 // None found in the box, with this much typed: those further away (like()), from the tiers
 // table's cells round `near` at these zooms (z8: within about 300 km; z6, 1,200; z4, 5,000;
 // z2, the planet).
