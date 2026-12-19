@@ -96,7 +96,9 @@ async function suggest() {
     if (n === asked) showStats(Math.round(performance.now() - t0), requests - r0, bytes - b0);
   }
 }
-input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(suggest, 60); });
+// (Once typing stops for 150 ms: most people type faster than that, so a word is looked
+// for a few times, not at each letter.)
+input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(suggest, 150); });
 input.addEventListener("keydown", (e) => {
   if (!shown.length) return;
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
