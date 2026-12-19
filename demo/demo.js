@@ -14,7 +14,7 @@ async function counted(url, init) {
 }
 const geo = openGeocoder({ fetch: counted });
 const $ = (id) => document.getElementById(id);
-const input = $("q"), list = $("results");
+const input = $("q"), list = $("results"), spinner = $("spinner"), stats = $("stats");
 const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/positron", center: [-80.52, 43.46], zoom: 12 });
 map.addControl(new maplibregl.NavigationControl(), "top-right");
 const marker = new maplibregl.Marker({ color: "#2563eb" });
@@ -59,10 +59,17 @@ function logCall(code, n, kb, ms, comment) {
   while ($("calls").rows.length > 50) $("calls").lastChild.remove();
 }
 
+// The input's spinner, while any call is still out; and below it, what the last call
+// that finished cost, and what every call so far has.
+let pending = 0;
+const kb = (b) => (b < 10240 ? `${(b / 1024).toFixed(1)} KB` : b < 10485760 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+const showStats = (ms, n, b) => { stats.textContent = `last: ${ms} ms (${n} req, ${kb(b)})   total: ${requests} req, ${kb(bytes)}`; };
+
 let timer;
 async function suggest() {
   const text = input.value, n = ++asked, t0 = performance.now();
   const [r0, b0] = [requests, bytes];
+  spinner.hidden = !++pending;
   const at = where();
   const args = `{ near: [${at.near.map(round)}] }`;
   const code = `await geo.suggest(${JSON.stringify(text)}, ${args})`;
@@ -72,6 +79,11 @@ async function suggest() {
     if (n === asked) show(items); // (else typed on meanwhile)
   } catch (err) {
     logCall(code, requests - r0, (bytes - b0) / 1024, Math.round(performance.now() - t0), `error: ${err.message}`);
+  } finally {
+    spinner.hidden = !--pending;
+    // (Another call's reads, made meanwhile, are counted in this one's too: they share
+    // the fetch. Only the latest one typed says its own.)
+    if (n === asked) showStats(Math.round(performance.now() - t0), requests - r0, bytes - b0);
   }
 }
 input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(suggest, 60); });
