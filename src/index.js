@@ -74,13 +74,25 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     let main = String(text ?? "").trim();
     if (!main) return [];
     // "…, waterloo": where to look. (`town`: a place already found, said last without a comma.)
-    const comma = main.lastIndexOf(",");
     let where = town;
     const asked = { near, bbox };
-    if (where) {} else if (comma > 0 && main.slice(comma + 1).trim().length >= 2) {
-      [where] = await placesLike(main.slice(comma + 1).trim(), near, 1);
-      if (where) main = main.slice(0, comma).trim();
-    } else if (comma > 0) main = main.slice(0, comma).trim(); // (the town not begun: "327 northlake drive, w")
+    // (A part not begun, "327 northlake drive, w" or "…, kitchener, o": as if not there.)
+    if (!where && /,\s*\S?$/.test(main)) main = main.slice(0, main.lastIndexOf(",")).trim();
+    const comma = main.lastIndexOf(",");
+    if (!where && comma > 0) {
+      // "…, kitchener, on": the town and its region together, if what's found is the town
+      // so named; else the last part alone.
+      const before = main.lastIndexOf(",", comma - 1);
+      if (before > 0) {
+        const [p] = await placesLike(main.slice(before + 1).trim(), near, 1);
+        const said = loose(main.slice(before + 1, comma));
+        if (p && (loose(p.name) === said || loose(p.matched) === said)) { where = p; main = main.slice(0, before).trim(); }
+      }
+      if (!where) {
+        [where] = await placesLike(main.slice(comma + 1).trim(), near, 1);
+        if (where) main = main.slice(0, comma).trim();
+      }
+    }
     if (where) { bbox = where.bbox; near = middle(where.bbox); }
     if (!bbox && near) bbox = boxAround(near);
     if (bbox && !near) near = middle(bbox);
