@@ -78,6 +78,8 @@ test("a name typed alone, from far away (the namesall table): by its name, or it
   assert.equal((await first("marymoor park"))?.label, "Marymoor Park");
   const s = await first("starbucks pike place");
   assert.deepEqual([s?.label, s?.detail], ["Starbucks", "1912 Pike Place, Seattle"]);
+  // (Its street said first, from far away or near.)
+  for (const near of [KW, [-122.34, 47.61]]) assert.deepEqual([(await first("pike place starbucks", { near }))?.detail], ["1912 Pike Place, Seattle"]);
 });
 
 test("a town, and a region by its code", async () => {

@@ -130,6 +130,9 @@ test("what's called something on a street so called, anywhere (the namesall tabl
     assert.equal(first?.label, "Starbucks", typed);
     assert.match(first.detail, /1912 Pike Place/, typed);
   }
+  // (Its street said first: as if said after.)
+  const [turned] = await geocoder().suggest("pike place starbucks", { near: KITCHENER });
+  assert.deepEqual([turned?.label, turned?.detail.includes("1912 Pike Place")], ["Starbucks", true]);
   // (Its name alone, as typed: it too.)
   assert.equal((await geocoder().suggest("starbucks", { near: KITCHENER }))[0]?.label, "Starbucks");
 });
