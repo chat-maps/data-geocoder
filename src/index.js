@@ -30,6 +30,9 @@ const SETTLED = new Set(["country", "region", "state", "province", "county", "ci
 // Of those, the big ones: worth suggesting however far away. Smaller ones, only near.
 const BIG = new Set(["country", "region", "state", "province", "county", "city", "megacity"]);
 const NEAR_KM = 100;
+// (How far from a town said last, without a comma, what it finds may be: Marymoor Park,
+// Redmond, 15 km from the middle of Seattle.)
+const TOWN_KM = 30;
 // How well known a place is (its QRank, in tenths of a power of ten: the place index's q):
 // enough to be first anywhere by its name alone (London, Paris, Manchester: 60 and up;
 // Union, Kentucky 44); or, within NEAR_KM, enough to be first by name (Kitchener, 53;
@@ -157,8 +160,10 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     if (!where && !named.some((f) => !f.far)) {
       for (const tries of await townsSaidLast(main)) {
         // (Each one's names looked up, and round it, just outside: Marymoor Park is in Redmond,
-        // by Seattle; then the first with any, in full.)
-        const has = await Promise.all(tries.map(({ rest, place }) => index.like(rest, { bbox: place.bbox, near: middle(place.bbox), far: true }).then((fs) => fs.length > 0)));
+        // by Seattle; not further, as what's found anywhere is too: "tim hortons douglas
+        // street" isn't in a town called Street…. Then the first with any, in full.)
+        const close = (place) => (f) => !f.far || km(middle(place.bbox), f.point || f.geometry.coordinates) <= TOWN_KM;
+        const has = await Promise.all(tries.map(({ rest, place }) => index.like(rest, { bbox: place.bbox, near: middle(place.bbox), far: true }).then((fs) => fs.some(close(place)))));
         const i = has.indexOf(true);
         if (i >= 0) return find(tries[i].rest, { town: tries[i].place, limit });
       }

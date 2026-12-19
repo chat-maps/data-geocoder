@@ -305,6 +305,8 @@ export function nameSuggestions(features, typed, limit = 8, { near = null } = {}
     const p = f.properties || {};
     if (!p.name && !p.brand) continue;
     let best = Math.min(rankOf(p.name), rankOf(p.brand));
+    // (Its name then its street, as typed: "starbucks pike place".)
+    if (p["addr:street"] && [p.name, p.brand].some((v) => v && looseName(`${v} ${p["addr:street"]}`).startsWith(q))) best = 0;
     if (best === Infinity) {
       const other = NAME_KEYS.filter((k) => k !== "name" && typeof p[k] === "string").flatMap((k) => p[k].split(";")).map((v) => [rankOf(v), v.trim()]).sort((a, b) => a[0] - b[0])[0];
       if (!other || other[0] === Infinity) continue;
