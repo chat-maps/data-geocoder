@@ -30,6 +30,12 @@ const SETTLED = new Set(["country", "region", "state", "province", "county", "ci
 // Of those, the big ones: worth suggesting however far away. Smaller ones, only near.
 const BIG = new Set(["country", "region", "state", "province", "county", "city", "megacity"]);
 const NEAR_KM = 100;
+// A town said last without a comma ("marymoor park seattle"): what's in it, or just outside
+// (Marymoor Park, 18 km from Seattle's middle); not what's only far off ("blue jaye": not
+// "blue" round Jayena, Spain).
+const BY_TOWN_KM = 30;
+const pointOf = (f) => f.point ?? f.geometry.coordinates;
+const byTown = (f, near) => !f.far || km(pointOf(f), near) <= BY_TOWN_KM;
 // How well known a place is (its QRank, in tenths of a power of ten: the place index's q):
 // enough to be first anywhere by its name alone (London, Paris, Manchester: 60 and up;
 // Union, Kentucky 44); or, within NEAR_KM, enough to be first by name (Kitchener, 53;
@@ -117,7 +123,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       // None here: maybe the street's last word or two are a town said without a comma
       // ("827 fairfield victoria"). Only then: else every street's last word ("dr", "du",
       // "str") is looked up as a town, a request or two and up to 200 kB a key.
-      const inTowns = !here.length && !where ? await addressesInTown(addr) : [];
+      const inTowns = !here.length && !where ? await addressesInTown(addr, near) : [];
       let at = [...inTowns, ...here.filter((a) => !inTowns.some((t) => sameSpot(t, a)))];
       // None: further away, round `near` (about 300 km).
       if (!at.length && !where) at = await addressesIn(addr, { bbox: boxAround(near, WIDER), near }, null, near);
@@ -162,15 +168,16 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     // with a word for one ("kitchener station", "stazione verona", "zürich hb"): looked
     // for too, as stations are called after their town, not with the word.
     const station = stationQuery(main);
-    const [named, found, stations] = await Promise.all([index.like(main, { ...opts, far: true }), placesFound(), station ? stationsCalled(station, main, opts) : []]);
+    const [all, found, stations] = await Promise.all([index.like(main, { ...opts, far: true }), placesFound(), station ? stationsCalled(station, main, opts) : []]);
+    const named = town ? all.filter((f) => byTown(f, near)) : all;
     // None near: maybe the last word or two are a town said without a comma ("marymoor
     // park seattle", or as far as it's typed, "… sea"): what's so called in the first such
     // town that has any. (Only then, as for addresses: a request or two to look it up.)
     if (!where && !named.some((f) => !f.far)) {
-      for (const tries of await townsSaidLast(main)) {
+      for (const tries of await townsSaidLast(main, near)) {
         // (Each one's names looked up, and round it, just outside: Marymoor Park is in Redmond,
         // by Seattle; then the first with any, in full.)
-        const has = await Promise.all(tries.map(({ rest, place }) => index.like(rest, { bbox: place.bbox, near: middle(place.bbox), far: true }).then((fs) => fs.length > 0)));
+        const has = await Promise.all(tries.map(({ rest, place }) => index.like(rest, { bbox: place.bbox, near: middle(place.bbox), far: true }).then((fs) => fs.some((f) => byTown(f, middle(place.bbox))))));
         const i = has.indexOf(true);
         if (i >= 0) return find(tries[i].rest, { town: tries[i].place, limit });
       }
@@ -241,20 +248,23 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   // The same, with the street's last word or two a town ("fairfield victoria", or as far
   // as it's typed, "fairfield vic"): in each town or bigger so called (at most five),
   // the likeliest first.
-  async function addressesInTown(addr) {
-    const tries = await townsSaidLast(addr.street);
+  async function addressesInTown(addr, near) {
+    const tries = await townsSaidLast(addr.street, near);
     return (await Promise.all(tries.flat().map(({ rest, place }) => addressesIn({ number: addr.number, street: rest }, { bbox: place.bbox, near: middle(place.bbox) }, place)))).flat();
   }
   // The towns or bigger that the last two words, then the last one, of `text` may be
   // ("fairfield victoria", or as far as it's typed, "fairfield vic"): for each, a list of
   // { rest, place }, at most five, the likeliest first.
-  async function townsSaidLast(text) {
+  async function townsSaidLast(text, near) {
     const words = String(text).trim().split(/\s+/);
     const tries = [];
     for (let k = Math.min(2, words.length - 1); k >= 1; k--) {
       const said = words.slice(-k).join(" "), rest = words.slice(0, -k).join(" ");
       // (The last word may be the start of the town's name, still being typed: "vic".)
-      const fits = (p) => loose(p.name) === loose(said) || (k === 1 && [...said].length >= 3 && loose(p.name).startsWith(loose(said)));
+      // (Only as the start of one that's well known or near, though: "sea", Seattle; not
+      // "jaye", Jayena, Spain, from Kitchener.)
+      const begun = (p) => p.q >= LOCAL_KNOWN || (near && km(near, middle(p.bbox)) <= NEAR_KM);
+      const fits = (p) => loose(p.name) === loose(said) || (k === 1 && [...said].length >= 3 && loose(p.name).startsWith(loose(said)) && begun(p));
       // (The first three, and the next two big ones: so that villages named just so,
       // "victor", don't keep out the city it's the start of, Victoria.)
       const firstAndBig = (ps) => [...ps.slice(0, 3), ...ps.slice(3).filter((p) => BIG.has(p.kind)).slice(0, 2)];
