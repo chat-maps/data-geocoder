@@ -100,8 +100,9 @@ function logCall(code, [n, b, cn, cb], ms, comment) {
 // that finished cost, and what every call so far has.
 let pending = 0;
 const kb = (b) => (b < 10240 ? `${(b / 1024).toFixed(1)} KB` : b < 10485760 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`);
-const said = ([n, b, cn, cb]) => `${n} live, ${kb(b)} · ${cn} cached, ${kb(cb)}`;
-const showStats = (ms, read) => { stats.textContent = `last: ${ms} ms (${said(read)})   total: ${said(counts())}`; };
+// (One line each, their columns lined up: what, how long, live, cached.)
+const statsLine = (what, ms, [n, b, cn, cb]) => [what, ms, `${n} live`, kb(b), `${cn} cached`, kb(cb)].map((t, i) => el("span", i ? "num" : "", t));
+const showStats = (ms, read) => stats.replaceChildren(...statsLine("last", `${ms} ms`, read), ...statsLine("total", "", counts()));
 const since = (c0) => counts().map((v, i) => v - c0[i]);
 
 let timer;
