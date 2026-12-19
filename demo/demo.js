@@ -4,14 +4,41 @@
 import { openGeocoder } from "../src/index.js";
 
 // Every request the library makes goes through this fetch, both indexes', so the log
-// can say how many it made and how much they read.
-let requests = 0, bytes = 0;
+// can say how many it made and how much they read: over the network ("live"), or from
+// the browser's cache ("cached": its resource timing says none was sent, transferSize 0;
+// files.furfle.com lets it say, with Timing-Allow-Origin). (What the library already
+// holds it doesn't ask for at all.)
+const live = { n: 0, b: 0 }, cached = { n: 0, b: 0 };
+const urls = new Set(), arrived = new Map(), waiting = new Map(); // url -> entries / resolves
+new PerformanceObserver((list) => {
+  for (const e of list.getEntries()) {
+    if (!urls.has(e.name)) continue;
+    const w = waiting.get(e.name);
+    if (w?.length) w.shift()(e);
+    else arrived.set(e.name, [...(arrived.get(e.name) || []), e]);
+  }
+}).observe({ type: "resource" });
+// (A request's timing comes once its body is read; any one of the same URL's will do, as
+// only the sums are shown. None in a second: counted as live.)
+const timingOf = (url) => {
+  if (arrived.get(url)?.length) return Promise.resolve(arrived.get(url).shift());
+  return new Promise((resolve) => {
+    waiting.set(url, [...(waiting.get(url) || []), resolve]);
+    setTimeout(() => { const w = waiting.get(url), i = w.indexOf(resolve); if (i >= 0) w.splice(i, 1), resolve(null); }, 1000);
+  });
+};
 async function counted(url, init) {
+  const href = new URL(String(url), location.href).href;
+  urls.add(href);
   const res = await fetch(url, init);
-  requests++;
-  bytes += Number(res.headers.get("content-length")) || 0;
-  return res;
+  const body = await res.arrayBuffer();
+  const t = await timingOf(href);
+  const into = t && t.transferSize === 0 && t.decodedBodySize > 0 ? cached : live;
+  into.n++;
+  into.b += t?.encodedBodySize || Number(res.headers.get("content-length")) || body.byteLength;
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
 }
+const counts = () => [live.n, live.b, cached.n, cached.b];
 const geo = openGeocoder({ fetch: counted });
 const $ = (id) => document.getElementById(id);
 const input = $("q"), list = $("results"), spinner = $("spinner"), stats = $("stats");
@@ -59,10 +86,10 @@ const where = () => ({ near: map.getCenter().toArray() });
 // as a comment after it.
 const round = (x) => Number(x.toFixed(3));
 const note = (items) => (items.length ? `${items.length} ${items.length === 1 ? "suggestion" : "suggestions"}: ${items.slice(0, 3).map((s) => `${s.label} (${s.type})`).join(", ")}${items.length > 3 ? ", …" : ""}` : "nothing");
-function logCall(code, n, kb, ms, comment) {
+function logCall(code, [n, b, cn, cb], ms, comment) {
   $("calls").prepend(el("tr", "", "", [
-    el("td", "", n ? String(n) : "0 (already read)"),
-    el("td", "", `${kb.toFixed(1)} KB`),
+    el("td", "", n + cn ? `${n} live${cn ? `, ${cn} cached` : ""}` : "0 (already read)"),
+    el("td", "", `${kb(b)}${cn ? `, ${kb(cb)} cached` : ""}`),
     el("td", "", `${ms} ms`),
     el("td", "", code, [el("span", "comment", `  // ${comment}`)]),
   ]));
@@ -73,27 +100,29 @@ function logCall(code, n, kb, ms, comment) {
 // that finished cost, and what every call so far has.
 let pending = 0;
 const kb = (b) => (b < 10240 ? `${(b / 1024).toFixed(1)} KB` : b < 10485760 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`);
-const showStats = (ms, n, b) => { stats.textContent = `last: ${ms} ms (${n} req, ${kb(b)})   total: ${requests} req, ${kb(bytes)}`; };
+const said = ([n, b, cn, cb]) => `${n} live, ${kb(b)} · ${cn} cached, ${kb(cb)}`;
+const showStats = (ms, read) => { stats.textContent = `last: ${ms} ms (${said(read)})   total: ${said(counts())}`; };
+const since = (c0) => counts().map((v, i) => v - c0[i]);
 
 let timer;
 async function suggest() {
   const text = input.value, n = ++asked, t0 = performance.now();
-  const [r0, b0] = [requests, bytes];
+  const c0 = counts();
   spinner.hidden = !++pending;
   const at = where();
   const args = `{ near: [${at.near.map(round)}] }`;
   const code = `await geo.suggest(${JSON.stringify(text)}, ${args})`;
   try {
     const items = await geo.suggest(text, at);
-    logCall(code, requests - r0, (bytes - b0) / 1024, Math.round(performance.now() - t0), note(items));
+    logCall(code, since(c0), Math.round(performance.now() - t0), note(items));
     if (n === asked) show(items); // (else typed on meanwhile)
   } catch (err) {
-    logCall(code, requests - r0, (bytes - b0) / 1024, Math.round(performance.now() - t0), `error: ${err.message}`);
+    logCall(code, since(c0), Math.round(performance.now() - t0), `error: ${err.message}`);
   } finally {
     spinner.hidden = !--pending;
     // (Another call's reads, made meanwhile, are counted in this one's too: they share
     // the fetch. Only the latest one typed says its own.)
-    if (n === asked) showStats(Math.round(performance.now() - t0), requests - r0, bytes - b0);
+    if (n === asked) showStats(Math.round(performance.now() - t0), since(c0));
   }
 }
 // (Once typing stops for 150 ms: most people type faster than that, so a word is looked
