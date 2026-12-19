@@ -6,7 +6,7 @@
 Geocoding as you type, from static files on R2 with no server to run.
 
 - Addresses: `327 northlake dr`
-- Places by name: `egg fountain`, `tim hortons` , `pike place starbucks`
+- Places by name: `egg fountain`, `tim hortons`, `pike place starbucks`
 - Where two streets meet: `king & university`
 - Towns, regions and countries: `kitchener`, `bc`
 
