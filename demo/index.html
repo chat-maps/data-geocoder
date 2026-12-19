@@ -14,7 +14,11 @@
     <h1>@cldellow/geocoder</h1>
     <p>Geocoding as you type, near the middle of the map, from static files built from OpenStreetMap. See the <a href="https://github.com/chat-maps/data-geocoder">source</a>.</p>
   </header>
-  <input id="q" type="search" placeholder="An address, a place, or two streets" autocomplete="off" spellcheck="false" aria-label="Search">
+  <div class="box">
+    <input id="q" type="search" placeholder="An address, a place, or two streets" autocomplete="off" spellcheck="false" aria-label="Search" autofocus>
+    <span id="spinner" class="spinner" hidden aria-label="Loading"></span>
+  </div>
+  <p id="stats" class="stats">&nbsp;</p>
   <p class="examples">Try <a href="#q=327 northlake dr">327 northlake dr</a>, <a href="#q=827 fairfield victoria">827 fairfield victoria</a>, <a href="#q=egg fountain">egg fountain</a>, <a href="#q=tim hortons">tim hortons</a>, <a href="#q=king %26 university">king &amp; university</a>, <a href="#q=bc">bc</a>.</p>
   <ol id="results"></ol>
 </aside>
