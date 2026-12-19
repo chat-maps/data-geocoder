@@ -70,14 +70,14 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   async function suggest(text, opts) {
     return withTowns(await find(text, opts));
   }
-  async function find(text, { near = null, bbox = null, limit = 8 } = {}) {
+  async function find(text, { near = null, bbox = null, limit = 8, town = null } = {}) {
     let main = String(text ?? "").trim();
     if (!main) return [];
-    // "…, waterloo": where to look.
+    // "…, waterloo": where to look. (`town`: a place already found, said last without a comma.)
     const comma = main.lastIndexOf(",");
-    let where = null;
+    let where = town;
     const asked = { near, bbox };
-    if (comma > 0 && main.slice(comma + 1).trim().length >= 2) {
+    if (where) {} else if (comma > 0 && main.slice(comma + 1).trim().length >= 2) {
       [where] = await placesLike(main.slice(comma + 1).trim(), near, 1);
       if (where) main = main.slice(0, comma).trim();
     } else if (comma > 0) main = main.slice(0, comma).trim(); // (the town not begun: "327 northlake drive, w")
@@ -151,6 +151,18 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     // for too, as stations are called after their town, not with the word.
     const station = stationQuery(main);
     const [named, found, stations] = await Promise.all([index.like(main, { ...opts, far: true }), placesFound(), station ? stationsCalled(station, main, opts) : []]);
+    // None near: maybe the last word or two are a town said without a comma ("marymoor
+    // park seattle", or as far as it's typed, "… sea"): what's so called in the first such
+    // town that has any. (Only then, as for addresses: a request or two to look it up.)
+    if (!where && !named.some((f) => !f.far)) {
+      for (const tries of await townsSaidLast(main)) {
+        // (Each one's names looked up, and round it, just outside: Marymoor Park is in Redmond,
+        // by Seattle; then the first with any, in full.)
+        const has = await Promise.all(tries.map(({ rest, place }) => index.like(rest, { bbox: place.bbox, near: middle(place.bbox), far: true }).then((fs) => fs.length > 0)));
+        const i = has.indexOf(true);
+        if (i >= 0) return find(tries[i].rest, { town: tries[i].place, limit });
+      }
+    }
     const others = await (async () => {
     // Towns and bigger, a small one only near ("egg": not Egg, Switzerland, from Kitchener);
     // none for what starts with a number ("35": not 35 Ward, Yangon).
@@ -218,19 +230,25 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   // as it's typed, "fairfield vic"): in each town or bigger so called (at most five),
   // the likeliest first.
   async function addressesInTown(addr) {
-    const words = addr.street.split(/\s+/);
+    const tries = await townsSaidLast(addr.street);
+    return (await Promise.all(tries.flat().map(({ rest, place }) => addressesIn({ number: addr.number, street: rest }, { bbox: place.bbox, near: middle(place.bbox) }, place)))).flat();
+  }
+  // The towns or bigger that the last two words, then the last one, of `text` may be
+  // ("fairfield victoria", or as far as it's typed, "fairfield vic"): for each, a list of
+  // { rest, place }, at most five, the likeliest first.
+  async function townsSaidLast(text) {
+    const words = String(text).trim().split(/\s+/);
     const tries = [];
     for (let k = Math.min(2, words.length - 1); k >= 1; k--) {
-      const said = words.slice(-k).join(" "), street = words.slice(0, -k).join(" ");
+      const said = words.slice(-k).join(" "), rest = words.slice(0, -k).join(" ");
       // (The last word may be the start of the town's name, still being typed: "vic".)
       const fits = (p) => loose(p.name) === loose(said) || (k === 1 && [...said].length >= 3 && loose(p.name).startsWith(loose(said)));
       // (The first three, and the next two big ones: so that villages named just so,
       // "victor", don't keep out the city it's the start of, Victoria.)
       const firstAndBig = (ps) => [...ps.slice(0, 3), ...ps.slice(3).filter((p) => BIG.has(p.kind)).slice(0, 2)];
-      tries.push(placesLike(said, null, 8).then((ps) => Promise.all(firstAndBig(ps.filter((p) => SETTLED.has(p.kind) && fits(p)))
-        .map((p) => addressesIn({ number: addr.number, street }, { bbox: p.bbox, near: middle(p.bbox) }, p)))));
+      tries.push(placesLike(said, null, 8).then((ps) => firstAndBig(ps.filter((p) => SETTLED.has(p.kind) && fits(p))).map((place) => ({ rest, place }))));
     }
-    return (await Promise.all(tries)).flat(2);
+    return Promise.all(tries);
   }
 
   // Each suggestion's town, from its id (`town`, left out of what's returned): last in

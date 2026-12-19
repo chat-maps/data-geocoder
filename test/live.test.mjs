@@ -49,6 +49,13 @@ test("a street and then \"and\", the other not begun: the streets that cross it 
   }
 });
 
+test("a name with its town said last, no comma, from far away (or as far as the town's typed)", async () => {
+  for (const text of ["marymoor park seattle", "marymoor park sea", "space needle seattle"]) {
+    const s = await first(text);
+    assert.match(s?.label ?? "", /^(Marymoor Park|Space Needle)$/, text);
+  }
+});
+
 test("a town, and a region by its code", async () => {
   assert.deepEqual([(await first("kitchener")).label, (await first("kitchener")).detail], ["Kitchener", "city · Ontario, Canada"]);
   assert.equal((await first("bc")).label, "British Columbia");
