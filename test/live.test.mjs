@@ -41,6 +41,14 @@ test("where two streets meet", async () => {
   assert.match(s.label, /^King Street.* & University Avenue/);
 });
 
+test("a street and then \"and\", the other not begun: the streets that cross it near (not King and Queen County, Virginia)", async () => {
+  for (const text of ["king and ", "king &"]) {
+    const s = await first(text);
+    assert.equal(s.type, "crossing", text);
+    assert.match(s.label, /^King Street.* & /, text);
+  }
+});
+
 test("a town, and a region by its code", async () => {
   assert.deepEqual([(await first("kitchener")).label, (await first("kitchener")).detail], ["Kitchener", "city · Ontario, Canada"]);
   assert.equal((await first("bc")).label, "British Columbia");
