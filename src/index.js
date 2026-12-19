@@ -6,7 +6,7 @@
 // search box can complete what's typed.
 import { nameSearch } from "./namesearch.js";
 import { searchPlaces, PLACES } from "./places.js";
-import { addressPrefix, addressMatches, crossingIn, crossingPins, nameSuggestions, streetFirst, suggestionLines } from "./match.js";
+import { addressPrefix, addressMatches, crossingIn, crossingPins, nameSuggestions, streetFirst, streetKey, suggestionLines } from "./match.js";
 
 export { searchPlaces, PLACES };
 
@@ -76,7 +76,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   async function suggest(text, opts) {
     return withTowns(await find(text, opts));
   }
-  async function find(text, { near = null, bbox = null, limit = 8, town = null } = {}) {
+  async function find(text, { near = null, bbox = null, limit = 8, town = null, turned = false } = {}) {
     let main = String(text ?? "").trim();
     if (!main) return [];
     // "…, waterloo": where to look. (`town`: a place already found, said last without a comma.)
@@ -180,6 +180,19 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
         const has = await Promise.all(tries.map(({ rest, place }) => index.like(rest, { bbox: place.bbox, near: middle(place.bbox), far: true }).then((fs) => fs.some((f) => byTown(f, middle(place.bbox))))));
         const i = has.indexOf(true);
         if (i >= 0) return find(tries[i].rest, { town: tries[i].place, limit });
+      }
+    }
+    // Nothing at all: maybe its street was said first ("pike place starbucks"): as if said
+    // after (Starbucks, 1912 Pike Place), if something so called is on a street so called.
+    if (!where && !turned && !named.length) {
+      const words = main.split(/\s+/);
+      for (const k of [2, 1].filter((k) => k < words.length)) {
+        const street = words.slice(0, k).join(" "), turn = [...words.slice(k), street].join(" ");
+        const on = (f) => streetKey(f.properties["addr:street"] || "").startsWith(streetKey(street).trimEnd());
+        // (Here, else anywhere by its name then its street: not round `near` too, as like()'s
+        // far look is, which can't find a name with a street after it.)
+        const fs = [...(await index.like(turn, opts)), ...(await index.anywhereNamed(turn))];
+        if (fs.some(on)) return find(turn, { near: asked.near, bbox: asked.bbox, limit, turned: true });
       }
     }
     const others = await (async () => {

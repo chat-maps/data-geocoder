@@ -66,6 +66,9 @@ export function nameSearch(base, options) {
      *  so (from the local table, by its map cells), so that typing on never finds more; in
      *  a bigger area, or a cell with too many to read, the likeliest (the top table). From two
    *  letters ("td"); at two, none if there are too many to read (the top table's are by three). */
+    /** What's called as typed anywhere, by its name then its street ("starbucks pike place"):
+     *  the namesall table's, if few enough (none for an index without it). */
+    anywhereNamed: async (typed) => anyNamed(norm(typed).trim()),
     async like(typed, { bbox, near, far = false }) {
       const q = norm(typed).trim();
       const n = [...q].length;
