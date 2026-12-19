@@ -19,6 +19,8 @@ const DEKAY = [-80.4985, 43.457], EGG = [-80.5421, 43.4711], TOBERMORY = [-81.66
 // Kitchener's station, called just "Kitchener", and a café of its name further off.
 const STATION = [-80.4935, 43.4566], CAFE = [-80.5, 43.45];
 const AIRPORT = [-81.629, 45.223];
+// Far off, in the namesall table only: under its name then its street.
+const PIKE = [-122.3426, 47.6097];
 // A tiers row's key: its z6 cell's, under its z4 parent, by the first 4 letters of its key.
 const z6 = `6/${cellOf(TOBERMORY, 6)}`, [, x6, y6] = z6.split("/").map(Number);
 const tierCorner = (p, z = z6) => { const [cx, cy] = cellCorner(z); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
@@ -37,6 +39,7 @@ const TABLES = {
     [t10, "Tobermory", "", "place=village", "2", "0", "", "near Highway 6 & Hay Bay Road", ...tierCorner(TOBERMORY, z10), "2"],
     [t10, "Tobermory Airport", "", "aeroway=aerodrome", String(3 | (21 << 2)), "20", "", "", ...tierCorner(AIRPORT, z10), "2"],
   ],
+  namesall: [[`starbucks pike place`, "Starbucks", "", "amenity=cafe", "2", "0", "1912 Pike Place", "", e5(PIKE[0]), e5(PIKE[1]), ""]],
   local: [
     [`00~${cell(EGG)}|egg fountain`, "Egg Fountain", "", "amenity=fountain", "2", "0", "", "near Path 2 East", ...fromCorner(EGG), "1"],
     [`00~${cell(STATION)}|kitchener`, "Kitchener", "", "railway=station", String(3 | (40 << 2)), "0", "126 Weber Street West", "", ...fromCorner(STATION), "0"],
@@ -119,6 +122,16 @@ test("one letter: the likeliest round the map's middle starting so (the tiers ta
   assert.deepEqual(got.map((s) => s.label), ["Tobermory Airport", "Tobermory"]);
   assert.equal(got[1].detail, "village");
   assert.deepEqual(await geocoder().suggest("e", { near: TOBERMORY }), []);
+});
+
+test("what's called something on a street so called, anywhere (the namesall table): from far away", async () => {
+  for (const typed of ["starbucks pike", "starbucks pike place"]) {
+    const [first] = await geocoder().suggest(typed, { near: KITCHENER });
+    assert.equal(first?.label, "Starbucks", typed);
+    assert.match(first.detail, /1912 Pike Place/, typed);
+  }
+  // (Its name alone, as typed: it too.)
+  assert.equal((await geocoder().suggest("starbucks", { near: KITCHENER }))[0]?.label, "Starbucks");
 });
 
 test("a names-6 build (parts as their starts, lists without each offset): the same suggestions", async () => {

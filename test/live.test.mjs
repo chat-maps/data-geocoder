@@ -74,6 +74,12 @@ test("a last word that's only the start of a far-off village's name: not taken a
   assert.ok(all.every((s) => Math.abs(s.lngLat[0] - KW[0]) < 30), all.map((s) => `${s.label}, ${s.detail}`).join("; "));
 });
 
+test("a name typed alone, from far away (the namesall table): by its name, or its name then its street", async () => {
+  assert.equal((await first("marymoor park"))?.label, "Marymoor Park");
+  const s = await first("starbucks pike place");
+  assert.deepEqual([s?.label, s?.detail], ["Starbucks", "1912 Pike Place, Seattle"]);
+});
+
 test("a town, and a region by its code", async () => {
   assert.deepEqual([(await first("kitchener")).label, (await first("kitchener")).detail], ["Kitchener", "city · Ontario, Canada"]);
   assert.equal((await first("bc")).label, "British Columbia");
