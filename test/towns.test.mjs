@@ -43,9 +43,12 @@ const TABLES = {
 // The index's files: a table one block (zstd, no dictionary) and one page listing it
 // (gzipped JSON). names-6: its parts as their starts, its lists as their first's offset
 // then each one's first key and length.
-function makeIndex(format = "names-5") {
+// (wide: 40 towns, so the towns table's ids are two wide, "00" to "13", as a planet's are
+// five; the other tables' rows still name them as written above, "0".)
+function makeIndex(format = "names-5", { wide = false } = {}) {
   const files = new Map(), tables = {};
-  for (const [name, rows] of Object.entries(TABLES)) {
+  const all = wide ? { ...TABLES, towns: Array.from({ length: 40 }, (_, i) => TABLES.towns[i] ? [TABLES.towns[i][0].padStart(2, "0"), ...TABLES.towns[i].slice(1)] : [i.toString(36).padStart(2, "0"), `Town ${i}`, "hamlet", "0", "0"]) } : TABLES;
+  for (const [name, rows] of Object.entries(all)) {
     const text = rows.map((r) => r.join("\t")).sort().map((line) => `0\t${line}`).join("\n");
     const block = zstdCompressSync(Buffer.from(text));
     const first = text.split("\t")[1];
@@ -60,8 +63,8 @@ function makeIndex(format = "names-5") {
   return { files, index };
 }
 
-function geocoder(format) {
-  const { files, index } = makeIndex(format);
+function geocoder(format, opts) {
+  const { files, index } = makeIndex(format, opts);
   const fetchFn = async (u, init) => {
     u = String(u);
     if (u.endsWith(".wasm")) return new Response(await readFile(new URL(u)));
@@ -99,6 +102,12 @@ test("addresses, numbered first or street first, say their town", async () => {
     assert.equal(first.detail, "Kitchener", typed);
     assert.deepEqual(Object.keys(first).sort(), ["detail", "label", "lngLat", "text", "type"]);
   }
+});
+
+test("a town found by its id, the towns table's ids wider than a row's (a planet's: 3.4M towns)", async () => {
+  const geo = geocoder("names-5", { wide: true });
+  const [first] = await geo.suggest("35 dekay st", { near: KITCHENER });
+  assert.equal(first?.detail, "Kitchener");
 });
 
 test("a names-6 build (parts as their starts, lists without each offset): the same suggestions", async () => {
