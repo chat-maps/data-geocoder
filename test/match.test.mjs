@@ -1,7 +1,7 @@
 // Unit tests for src/match.js and the parts of src/index.js that read nothing. Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers, nameSuggestions } from "../src/match.js";
+import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers, nameSuggestions, otherOrdinalLetter } from "../src/match.js";
 import { regionOfCode, searchPlaces } from "../src/places.js";
 
 test("an address being typed: its number and as much of the street as there is", () => {
@@ -16,6 +16,16 @@ test("streets compare without case, dots or their usual short forms", () => {
   assert.equal(streetKey("Northlake Drive"), streetKey("northlake dr."));
   assert.equal(streetKey("Fifth Street"), streetKey("5th St"));
   assert.deepEqual(houseNumbers("404-406"), ["404", "405", "406"]);
+});
+
+test("a numbered street's first letter written the other way, for looking it up", () => {
+  assert.equal(otherOrdinalLetter("second avenue"), "2");
+  assert.equal(otherOrdinalLetter("Twenty-First St"), "2");
+  assert.equal(otherOrdinalLetter("2nd ave"), "s");
+  assert.equal(otherOrdinalLetter("21st street"), "t");
+  assert.equal(otherOrdinalLetter("100th st"), "h");
+  assert.equal(otherOrdinalLetter("dekay street"), null);
+  assert.equal(otherOrdinalLetter("401 highway"), null);
 });
 
 test("addresses on a street that starts as typed, one each", () => {

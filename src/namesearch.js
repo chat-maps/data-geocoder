@@ -3,6 +3,7 @@
 // features js/core/pins.js picks among, as from js/core/data.js's queries, but read
 // from a block or two of the index instead of every tile of the area. Each area of the
 // index the map's box touches (js/goblin/names.js areasFor) is searched, side by side.
+import { otherOrdinalLetter } from "./match.js";
 import { openNames, nameFeature, addressFeature, streetAddresses, cellsOf, cellOf, likeliest, tierKeys, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
 import { norm } from "./normalize.js";
 
@@ -195,11 +196,16 @@ export function nameSearch(base, options) {
     async addresses(number, street, { bbox, near }) {
       const letter = [...plainStreet(street || "")][0];
       if (!letter) return [];
-      const said = `${String(number).toLowerCase()} ${letter}`;
       const ix = await open();
-      const rows = ix.index.tables.addrall && !addressCells(ix, bbox, near)
-        ? (await ix.search("addrall", said, { area: "", maxBlocks: NAMED_BLOCKS, partial: true })).rows
-        : await inAreas(bbox, null, async (ix, id) => (await ix.search("addr", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
+      // (A numbered street: under the other way of writing it too, "2nd" or "second".)
+      const other = otherOrdinalLetter(street);
+      const look = async (l) => {
+        const said = `${String(number).toLowerCase()} ${l}`;
+        return ix.index.tables.addrall && !addressCells(ix, bbox, near)
+          ? (await ix.search("addrall", said, { area: "", maxBlocks: NAMED_BLOCKS, partial: true })).rows
+          : await inAreas(bbox, null, async (ix, id) => (await ix.search("addr", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
+      };
+      const rows = (await Promise.all([letter, ...(other && other !== letter ? [other] : [])].map(look))).flat();
       return rows.map(addressFeature).filter((f) => within(f, bbox));
     },
     /** Places numbered `number` on a street starting as `street` does, as far as it's

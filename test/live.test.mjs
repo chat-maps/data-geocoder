@@ -23,6 +23,18 @@ test("an address in a town said after a comma, wherever the map is", async () =>
   assert.equal(s.label, "327 Northlake Drive");
 });
 
+test("an address in a town and its region, the region as typed or not yet", async () => {
+  for (const text of ["35 dekay st, kitchener, on", "35 dekay street, kitchener, ontario", "35 dekay st, kitchener, o"]) {
+    const s = await first(text, { near: [-123.37, 48.43] });
+    assert.equal(s?.label, "35 Dekay Street", text);
+  }
+});
+
+test("a numbered street spelled out, as OSM writes it with a number", async () => {
+  const s = await first("380 second avenue, new york", {});
+  assert.equal(s?.label, "380 2nd Avenue");
+});
+
 test("a place by another of its names", async () => {
   const s = await first("egg fountain");
   assert.equal(s.type, "poi");

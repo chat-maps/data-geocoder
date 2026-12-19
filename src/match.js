@@ -46,6 +46,19 @@ function ordinals(words) {
   return out;
 }
 
+// The first letter a numbered street's name is indexed under, written the other way
+// ("second avenue": "2", as "2nd Avenue"; "2nd ave": "s", as "Second Avenue"), or null:
+// OSM has both.
+const WORD_OF = Object.fromEntries([...Object.entries(ORDINAL), ...Object.entries(TENS)].map(([w, n]) => [n, w]));
+export function otherOrdinalLetter(street) {
+  const words = String(street).normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!words.length) return null;
+  if (ORDINAL[words[0]] || (TENS[words[0]] && ORDINAL[words[1]] < 10)) return ordinals(words)[0][0];
+  const n = /^(\d+)(st|nd|rd|th)$/.exec(words[0])?.[1];
+  const w = n && (WORD_OF[+n] || WORD_OF[+n - (+n % 10)]);
+  return w ? w[0] : null;
+}
+
 export const streetKey = (s) => ` ${ordinals(String(s).normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/['’`]/g, "")
   .split(/[^\p{L}\p{N}]+/u).filter(Boolean)).map((w) => SHORT[w] || w).join(" ")} `;
 
