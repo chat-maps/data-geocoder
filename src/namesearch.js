@@ -36,6 +36,16 @@ export function nameSearch(base, options) {
     const rows = (await Promise.all(AROUND_ZOOMS.map((z, i) => likeliest(ix, i ? [`${z}/${cellOf(near, z)}`] : ring(z), q, { kin: true })))).flat();
     return [...new Set(rows)].filter((r) => +r.flags & 2 && nameKeysStartingWith(r, q)).map(nameFeature);
   };
+  // One letter typed: the tiers table's groups starting so, of the cells ONE_ZOOM round
+  // `near` (its parent's, 16 of them: ~150 km), each of them its group's likeliest; the
+  // box's of those. (A block or three, 30-80 kB round Kitchener.)
+  const oneLetter = async (q, bbox, near) => {
+    const ix = await open();
+    if (!ix.index.tables.tiers) return [];
+    const [x, y] = cellOf(near, ONE_ZOOM).split("/").map(Number);
+    const { rows } = await ix.search("tiers", `${ONE_ZOOM - 2}/${x >> 2}/${y >> 2}|${q}`, { area: "", maxBlocks: ONE_BLOCKS, partial: true });
+    return [...new Set(rows)].filter((r) => +r.flags & 2 && nameKeysStartingWith(r, q)).map(nameFeature).filter((f) => within(f, bbox));
+  };
   return {
     /** What's read so far: { bytes, requests }. */
     traffic: async () => (await open()).traffic,
@@ -49,7 +59,7 @@ export function nameSearch(base, options) {
     async like(typed, { bbox, near, far = false }) {
       const q = norm(typed).trim();
       const n = [...q].length;
-      if (n < 2) return [];
+      if (n < 2) return n && near ? oneLetter(q, bbox, near) : [];
       let tiers = null;
       const rows = await inAreas(bbox, near, async (ix, id) => {
         // (The tiers table's, every area's as one, read once for all of them.)
@@ -270,4 +280,5 @@ const wordsStart = (key, said) => {
 };
 
 // Whether one of a row's names has a word from which it starts as q does.
+const ONE_ZOOM = 10, ONE_BLOCKS = 8;
 const nameKeysStartingWith = (row, q) => [row.name, row.also].some((v) => v && ` ${norm(v).trim()}`.includes(` ${q}`));

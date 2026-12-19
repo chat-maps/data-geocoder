@@ -21,7 +21,9 @@ const STATION = [-80.4935, 43.4566], CAFE = [-80.5, 43.45];
 const AIRPORT = [-81.629, 45.223];
 // A tiers row's key: its z6 cell's, under its z4 parent, by the first 4 letters of its key.
 const z6 = `6/${cellOf(TOBERMORY, 6)}`, [, x6, y6] = z6.split("/").map(Number);
-const tierCorner = (p) => { const [cx, cy] = cellCorner(z6); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
+const tierCorner = (p, z = z6) => { const [cx, cy] = cellCorner(z); return [String(Math.round(p[0] * 1e5) - cx), String(Math.round(p[1] * 1e5) - cy)]; };
+// (And its z10 cell's, under its z8 parent, by the first 3 letters.)
+const z10 = `10/${cellOf(TOBERMORY, 10)}`, [, x10, y10] = z10.split("/").map(Number), t10 = `8/${x10 >> 2}/${y10 >> 2}|tob|${z10}`;
 // Each table's rows: [key, ...fields], as tools/goblin-rs writes them (sorted, below).
 const TABLES = {
   towns: [["0", "Kitchener", "city", e5(KITCHENER[0]), e5(KITCHENER[1])], ["1", "Waterloo", "city", "-8052040", "4346430"], ["2", "Tobermory", "village", e5(TOBERMORY[0]), e5(TOBERMORY[1])]],
@@ -32,6 +34,8 @@ const TABLES = {
   tiers: [
     [`4/${x6 >> 2}/${y6 >> 2}|tobe|${z6}`, "Tobermory", "", "place=village", "2", "0", "", "near Highway 6 & Hay Bay Road", ...tierCorner(TOBERMORY), "2"],
     [`4/${x6 >> 2}/${y6 >> 2}|tobe|${z6}`, "Tobermory Airport", "", "aeroway=aerodrome", String(3 | (21 << 2)), "20", "", "", ...tierCorner(AIRPORT), "2"],
+    [t10, "Tobermory", "", "place=village", "2", "0", "", "near Highway 6 & Hay Bay Road", ...tierCorner(TOBERMORY, z10), "2"],
+    [t10, "Tobermory Airport", "", "aeroway=aerodrome", String(3 | (21 << 2)), "20", "", "", ...tierCorner(AIRPORT, z10), "2"],
   ],
   local: [
     [`00~${cell(EGG)}|egg fountain`, "Egg Fountain", "", "amenity=fountain", "2", "0", "", "near Path 2 East", ...fromCorner(EGG), "1"],
@@ -108,6 +112,13 @@ test("a town found by its id, the towns table's ids wider than a row's (a planet
   const geo = geocoder("names-5", { wide: true });
   const [first] = await geo.suggest("35 dekay st", { near: KITCHENER });
   assert.equal(first?.detail, "Kitchener");
+});
+
+test("one letter: the likeliest round the map's middle starting so (the tiers table's, at z10)", async () => {
+  const got = await geocoder().suggest("t", { near: TOBERMORY });
+  assert.deepEqual(got.map((s) => s.label), ["Tobermory Airport", "Tobermory"]);
+  assert.equal(got[1].detail, "village");
+  assert.deepEqual(await geocoder().suggest("e", { near: TOBERMORY }), []);
 });
 
 test("a names-6 build (parts as their starts, lists without each offset): the same suggestions", async () => {
