@@ -296,7 +296,7 @@ const namesAPlace = (p) => (p.place && !MINOR_PLACES.has(p.place)) || !!p.natura
 export function nameSuggestions(features, typed, limit = 8, { near = null } = {}) {
   // ("the" matched or not, "pin the library"; but a name that starts with it, as typed, first.)
   const full = looseName(typed), q = full.replace(/^the /, "");
-  if (q.length < 2) return []; // (two letters: with the name index, js/main.js; three without)
+  if (!q) return []; // (one letter: what the name index finds; it gives none short of two without its tiers table)
   const ranked = new Map(); // brand or name -> [rank, features]
   const rankOf = (v) => { const n = looseName(v); return n.startsWith(q) ? 0 : n.includes(` ${q}`) ? 1 : Infinity; };
   // Found by another of its names ("egg fou": Break, alt_name Egg Fountain, #331): that name, by its own.

@@ -35,12 +35,12 @@ function show(items) {
 }
 
 // Why there's nothing: a number waiting for its street; too short for the library to look
-// (a name: from 2 letters, and at 2 none if too many start so); or nothing so called near
-// the map's middle.
+// (a name at 2 letters: none if too many start so); or nothing so called near the map's
+// middle (at 1 letter, only its likeliest are looked for).
 function emptyNote(text) {
   if (/^\s*\d+[a-z]?\s*$/i.test(text)) return "A house number: now its street.";
   const letters = [...text.replace(/[\s\d,&]/g, "")].length;
-  if (letters < 3) return "Keep typing: names are looked for from two or three letters.";
+  if (letters === 2) return "Keep typing: too many names start so.";
   return "No matches near the middle of the map. Move the map, or add a town after a comma.";
 }
 
