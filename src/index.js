@@ -135,8 +135,11 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
     }
 
     const cross = crossingIn(main);
-    if (cross && cross.b.replace(/\W/g, "").length >= 1) {
-      const [at, named] = await Promise.all([index.crossings(cross.a, cross.b, opts), index.like(main, opts)]);
+    if (cross) {
+      // (The other street not begun, "king and ": only if the first's words are said whole,
+      // King Street's; "fish and " is likelier a fish and chips shop than Fisher Mills Road.)
+      const whole = cross.b ? 0 : loose(cross.a).split(" ").length;
+      const [at, named] = await Promise.all([index.crossings(cross.a, cross.b, opts).then((fs) => fs.filter((f) => f.score >= whole)), index.like(main, opts)]);
       if (at.length) {
         const also = poiSuggestions(named, main, near, 2);
         return [...crossingPins(at, near, limit - also.length).map((c) => crossingSuggestion(c, townAt(at, c))), ...also].slice(0, limit);
