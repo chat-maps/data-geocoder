@@ -74,6 +74,13 @@ test("a last word that's only the start of a far-off village's name: not taken a
   assert.ok(all.every((s) => Math.abs(s.lngLat[0] - KW[0]) < 30), all.map((s) => `${s.label}, ${s.detail}`).join("; "));
 });
 
+test("an address whose number isn't mapped: the street, as far as it's typed", async () => {
+  for (const text of ["9999 northlake dr", "9999 northlake drive", "9999 northlake d"]) {
+    const s = await first(text);
+    assert.deepEqual([s?.type, s?.label, s?.detail, s?.text], ["street", "Northlake Drive", "Waterloo", "9999 Northlake Drive"], text);
+  }
+});
+
 test("a town, and a region by its code", async () => {
   assert.deepEqual([(await first("kitchener")).label, (await first("kitchener")).detail], ["Kitchener", "city · Ontario, Canada"]);
   assert.equal((await first("bc")).label, "British Columbia");
@@ -112,7 +119,8 @@ test("what's near first: no far-off places for a number, nor small far-off ones"
 });
 
 test("something all the way while an address is typed, from far away if need be", async () => {
-  assert.match((await first("827 fairf")).label, /^827 Fairf/); // (none within 300 km of Kitchener)
+  // (No 827 within 300 km of Kitchener: Kitchener's Fairfield Avenue, then those further off.)
+  assert.match((await first("827 fairf")).text, /^827 Fairf/);
   for (const text of ["327 northlake drive, w", "327 northlake drive, wat"]) assert.equal((await first(text, { near: [-123.37, 48.43] })).label, "327 Northlake Drive", text);
   assert.equal((await first("350 5th ave", { near: [-73.98, 40.75] })).label, "350 5th Avenue");
 });

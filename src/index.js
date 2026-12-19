@@ -44,7 +44,8 @@ const KNOWN = 58, LOCAL_KNOWN = 50, STARTS_KM = 1000;
 
 /**
  * @typedef {object} Suggestion
- * @property {"address"|"crossing"|"poi"|"place"} type
+ * @property {"address"|"street"|"crossing"|"poi"|"place"} type
+ *   (a street: for an address whose number isn't mapped, the street it's on)
  * @property {string} label   what it's called ("327 Northlake Drive", "Tim Hortons")
  * @property {string} detail  what tells it apart: for one from the name index, its town last before
  *   its kind, where the index says ("Waterloo", "near King Street, Waterloo · cafe"); for a
@@ -76,7 +77,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
   async function suggest(text, opts) {
     return withTowns(await find(text, opts));
   }
-  async function find(text, { near = null, bbox = null, limit = 8, town = null } = {}) {
+  async function find(text, { near = null, bbox = null, limit = 8, town = null, streetsToo = true } = {}) {
     let main = String(text ?? "").trim();
     if (!main) return [];
     // "…, waterloo": where to look. (`town`: a place already found, said last without a comma.)
@@ -125,6 +126,9 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       // "str") is looked up as a town, a request or two and up to 200 kB a key.
       const inTowns = !here.length && !where ? await addressesInTown(addr, near) : [];
       let at = [...inTowns, ...here.filter((a) => !inTowns.some((t) => sameSpot(t, a)))];
+      // None: the street itself, if there's one so called here, with its number not mapped
+      // ("3102 blue jaye lane": Blue Jaye Lane, Twinsburg); first, before any further off.
+      const streets = at.length || !streetsToo ? [] : (await index.streetsNamed(addr.street, opts)).slice(0, STREETS).map((f) => streetSuggestion(f, addr.number));
       // None: further away, round `near` (about 300 km).
       if (!at.length && !where) at = await addressesIn(addr, { bbox: boxAround(near, WIDER), near }, null, near);
       // Still none: anywhere, the nearest first, so that there's something while it's
@@ -132,13 +136,14 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       if (!at.length && !where) at = nearestFirst(addressMatches(await index.anywhere(addr.number, addr.street), { ...addr, prefix: true }), near).map((a) => addressSuggestion(a, null, near));
       // None in the town said, as far as it's typed ("…, wat": Waterford, say): as if it
       // weren't said, till it's typed far enough to be the right one.
-      if (!at.length && where) return find(main, { ...asked, limit });
+      if (!at.length && !streets.length && where) return find(main, { ...asked, limit });
       // Still none, and the street in more than one word: maybe its last is a town being
-      // typed ("827 fairfield v"): those without it, until the town is found.
+      // typed ("827 fairfield v"): those without it, until the town is found. (Addresses
+      // only: not the streets starting as what's left does, "3102 blue jaye": Bluebird Trail.)
       const words = addr.street.split(/\s+/);
-      if (!at.length && words.length > 1) return find([addr.number, ...words.slice(0, -1)].join(" "), { near, bbox, limit });
+      if (!at.length && !streets.length && words.length > 1) return find([addr.number, ...words.slice(0, -1)].join(" "), { near, bbox, limit, streetsToo: false });
       const also = poiSuggestions(named, main, near, 2).filter((s) => !at.some((a) => a.label === s.label));
-      return [...at.slice(0, limit - also.length), ...also].slice(0, limit);
+      return [...streets, ...at.slice(0, limit - also.length - streets.length), ...also].slice(0, limit);
     }
     // Street first ("oudegracht 100"): those round `near`, if any; then, as for any
     // name, what's so called ("route 66").
@@ -284,7 +289,7 @@ export function openGeocoder({ names = NAMES, places = PLACES, fetch: fetchFn = 
       const town = names[i]?.name || "";
       if (s.type === "poi" && settled) return { ...s, detail: [place.replace(/_/g, " "), loose(town) !== loose(s.label) ? town : ""].filter(Boolean).join(" · ") };
       if (s.type === "address") return { ...s, detail: s.detail || town || away };
-      if (s.type === "crossing") return { ...s, detail: town };
+      if (s.type === "crossing" || s.type === "street") return { ...s, detail: town };
       if (s.type === "poi") return { ...s, detail: [where && town ? `${where}, ${town}` : where || town, kind].filter(Boolean).join(" · ") };
       return s;
     });
@@ -335,6 +340,11 @@ const addressSuggestion = (a, place = null, from = null) => {
   return { type: "address", label, detail: where, text: place ? `${label}, ${place.name}` : a.label, lngLat: [a.lng, a.lat], town: a.town, away };
 };
 const sameSpot = (a, b) => a.label === b.label && km(a.lngLat, b.lngLat) < 0.1;
+// A street, for an address on it whose number isn't mapped: what's typed, the number
+// with the street's name, to pick it.
+const streetSuggestion = (f, number) => ({ type: "street", label: f.properties.name, detail: "", text: `${number} ${f.properties.name}`, lngLat: f.geometry.coordinates, town: f.town });
+// (At most this many of them: a street so called in each of two towns.)
+const STREETS = 2;
 const crossingSuggestion = (c, town) => ({ type: "crossing", label: c.label, detail: "", text: c.label, lngLat: [c.lng, c.lat], town });
 // The feature of a pin's name nearest it (namedPins makes one pin of several), and its town.
 const nearestNamed = (features, pin) => {

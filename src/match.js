@@ -99,6 +99,24 @@ export function streetFirst(text) {
 // Without case, accents or punctuation, but unabbreviated ("dekay stre…").
 const plain = (s) => ` ${String(s).normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/['’`]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `;
 
+/** Whether a street's name starts as `street` does, as far as it's typed, abbreviated
+ *  or not ("dekay st", "queen st w", "dekay stre"). */
+export function streetStarts(street) {
+  // (A last word typed in full and shortened, "north" as "n", is a whole word: not the
+  // start of one, as "n" is of "Newport".)
+  const last = plain(street).trim().split(" ").pop();
+  const start = [" " + streetKey(street).trim() + (streetKey(last).trim() !== last ? " " : ""), " " + plain(street).trim()];
+  return (name) => streetKey(name).startsWith(start[0]) || plain(name).startsWith(start[1]);
+}
+/** What to look a street up by in the name index, whose keys are names as written: its
+ *  words up to the first that may be short for another ("queen st w": "queen"). */
+export function streetLookup(street) {
+  const words = plain(street).trim().split(" ").filter(Boolean);
+  const i = words.findIndex((w, i) => i > 0 && (SHORT_FORMS.has(w) || SHORT[w]));
+  return (i < 0 ? words : words.slice(0, i)).join(" ");
+}
+const SHORT_FORMS = new Set(Object.values(SHORT));
+
 /**
  * The places among `features` (those with that house number) on a street
  * called `street`, one per street (and town): [{label, lng, lat}]. An address
@@ -110,11 +128,7 @@ const plain = (s) => ` ${String(s).normalize("NFKD").replace(/\p{M}+/gu, "").toL
 const SAME_KM = 1;
 export function addressMatches(features, { number, street, prefix = false }) {
   const want = streetKey(street);
-  // (A last word typed in full and shortened, "north" as "n", is a whole word: not the
-  // start of one, as "n" is of "Newport".)
-  const last = plain(street).trim().split(" ").pop();
-  const start = [" " + want.trim() + (streetKey(last).trim() !== last ? " " : ""), " " + plain(street).trim()];
-  const fits = prefix ? (name) => streetKey(name).startsWith(start[0]) || plain(name).startsWith(start[1]) : (name) => streetKey(name).includes(want);
+  const fits = prefix ? streetStarts(street) : (name) => streetKey(name).includes(want);
   const numbered = features.filter((f) => houseNumbers(f.properties?.["addr:housenumber"]).includes(number) && f.properties["addr:street"] && f.geometry);
   // (A street however it's written, "Queen St W" or "Queen Street West", is one: the same
   // number on it within SAME_KM is one place, written whichever way is longest.)
