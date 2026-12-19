@@ -37,6 +37,15 @@ export function nameSearch(base, options) {
     const rows = (await Promise.all(AROUND_ZOOMS.map((z, i) => likeliest(ix, i ? [`${z}/${cellOf(near, z)}`] : ring(z), q, { kin: true })))).flat();
     return [...new Set(rows)].filter((r) => +r.flags & 2 && nameKeysStartingWith(r, q)).map(nameFeature);
   };
+  // What's called as typed anywhere on the planet, by its name and then its street
+  // ("marymoor park", "starbucks pike place"): the namesall table's, if there are few
+  // enough (ANY_BLOCKS blocks; else none read, only its pages: "starbucks" alone).
+  const anyNamed = async (q) => {
+    const ix = await open();
+    if (!ix.index.tables.namesall) return [];
+    const { rows, more } = await ix.search("namesall", q, { area: "", maxBlocks: ANY_BLOCKS });
+    return more ? [] : rows.filter((r) => +r.flags & 2).map(nameFeature);
+  };
   // One letter typed: the tiers table's groups starting so, of the cells ONE_ZOOM round
   // `near` (its parent's, 16 of them: ~150 km), each of them its group's likeliest; the
   // box's of those. (A block or three, 30-80 kB round Kitchener.)
@@ -86,8 +95,12 @@ export function nameSearch(base, options) {
       // (the tiers table's, round `near` at each of AROUND_ZOOMS: a town 50 km off,
       // "tobermory"; a city's station across the planet, "wien hauptbahnhof").
       if (!far || here.length || n < FAR_LETTERS || !near) return here;
-      // (Each said to be from further away: `far`.)
-      return (await around(q, near)).filter((f) => !within(f, bbox)).map((f) => ({ ...f, far: true }));
+      // (And what's so called, or so called on a street so called, anywhere: in the box,
+      // if its street is what found it. Each said to be from further away: `far`.)
+      const [round, any] = await Promise.all([around(q, near), anyNamed(q)]);
+      const at = (f) => `${f.properties.name}|${(f.point || f.geometry.coordinates).join(",")}`;
+      const seen = new Set(round.map(at));
+      return [...round.filter((f) => !within(f, bbox)), ...any.filter((f) => !seen.has(at(f)))].map((f) => (within(f, bbox) ? f : { ...f, far: true }));
     },
     /** Reads ahead what like() will want, while "pin <typed>" is short of 3 letters: the
      *  pages for it, and at two letters every place of the area's cells starting so (if not
@@ -221,7 +234,7 @@ export function nameSearch(base, options) {
   };
 }
 
-const ANYWHERE_BLOCKS = 4;
+const ANYWHERE_BLOCKS = 4, ANY_BLOCKS = 4;
 // None found in the box, with this much typed: those further away (like()), from the tiers
 // table's cells round `near` at these zooms (z8: within about 300 km; z6, 1,200; z4, 5,000;
 // z2, the planet).
