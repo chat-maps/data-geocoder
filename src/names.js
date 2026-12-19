@@ -397,9 +397,13 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
     if (t) await blocksOf(t, preOf(areaOf(area)) + prefix, maxPages);
   }
   // A town by its id (a row's town): { name, place, lngLat }, or null. Each read once.
+  // (The towns table's ids are all as wide as its last, base 36: a row's may be written
+  // without their leading zeros, as planet-names-20261218c's are.)
   const towns = new Map();
+  const townWidth = index.tables.towns ? Math.max(1, (index.tables.towns.rows - 1).toString(36).length) : 1;
   const townOf = (id) => {
     if (!id || !index.tables.towns) return Promise.resolve(null);
+    id = id.padStart(townWidth, "0");
     if (!towns.has(id)) {
       const p = search("towns", id, { area: "" }).then(({ rows }) => {
         const r = rows.find((x) => x.key === id);
