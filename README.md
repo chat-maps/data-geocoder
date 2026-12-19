@@ -1,12 +1,12 @@
-> [!CAUTION]
-> This README was written by an LLM and hasn't been reviewed by a human yet.
-
 # @cldellow/geocoder
 
-Geocoding as you type, from static files on R2: no server to run.
+> [!WARNING]
+> This is primarily for OpenStreetMap-focused autosuggestion needs. If you want a truly robust geocoder, consider other projects.
+
+Geocoding as you type, from static files on R2 with no server to run.
 
 - Addresses: `327 northlake dr`
-- Places by name: `egg fountain`, `tim hortons`
+- Places by name: `egg fountain`, `tim hortons`, `pike place starbucks`
 - Where two streets meet: `king & university`
 - Towns, regions and countries: `kitchener`, `bc`
 
@@ -47,4 +47,4 @@ npm run test:live
 
 ## Licence
 
-AGPL-3.0-only, as chat-maps/website, which this code comes from.
+MIT.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // What a person typing costs: each query in queries.json typed a character at a time,
 // as someone would, into one search box. Each keystroke asks for suggestions (unless
 // the next comes within the debounce), without waiting for the last to answer, as a

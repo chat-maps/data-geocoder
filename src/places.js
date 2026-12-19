@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // Towns, regions and countries by name, from chat-maps/data-places' place index
 // (one static file, read by byte range). As chat-maps/website js/core/places.js
 // ranks them, less what's only the map's.
