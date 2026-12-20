@@ -32,6 +32,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@cldellow/places": "^0.1.0"
+    "@cldellow/places": "^0.1.1"
   }
 }
