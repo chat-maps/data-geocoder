@@ -146,3 +146,9 @@ test("a number alone: the nearest, also just over a map cell's edge", async () =
   const s = (await geo.suggest("12", { near })).find((x) => x.type === "address");
   assert.ok(Math.hypot((s.lngLat[0] - near[0]) * 81, (s.lngLat[1] - near[1]) * 111) < 0.3, s.label);
 });
+
+test("marks that are part of a letter count: ぎふ finds a Gifu place, きふ doesn't", async () => {
+  const gifu = await geo.suggest("ぎふ", {});
+  assert.ok(gifu.some((s) => s.type === "place" && s.label.startsWith("ぎふ")), JSON.stringify(gifu.map((s) => s.label)));
+  assert.ok(!(await geo.suggest("きふ", {})).some((s) => s.label.startsWith("ぎふ")));
+});
