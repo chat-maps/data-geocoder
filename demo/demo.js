@@ -119,6 +119,7 @@ async function suggest() {
     if (n === asked) show(items); // (else typed on meanwhile)
   } catch (err) {
     logCall(code, since(c0), Math.round(performance.now() - t0), `error: ${err.message}`);
+    if (n === asked) { show([]); list.replaceChildren(el("li", "muted", `The search failed: ${err.message}`)); }
   } finally {
     spinner.hidden = !--pending;
     // (Another call's reads, made meanwhile, are counted in this one's too: they share

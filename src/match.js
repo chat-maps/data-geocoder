@@ -244,6 +244,7 @@ const kindWord = (p) => { const k = KIND_KEYS.find((k) => p[k] && p[k] !== "yes"
 
 /** A label for a pin dropped on a feature: its address, else its name, else "". */
 export function pinLabelFor(props = {}) {
+  if (props["addr:full"]) return props["addr:full"]; // (the name index's, in its country's order)
   if (props["addr:housenumber"] && props["addr:street"]) return `${props["addr:housenumber"]} ${props["addr:street"]}`;
   return props.name || "";
 }
