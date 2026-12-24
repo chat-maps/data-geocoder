@@ -47,6 +47,25 @@ const TABLES = {
   ],
 };
 
+// The same tables as a names-8 build has them: points as cells of the map data's grid (2^26
+// a side), a row's area in eighths, an address's things and kind, a town's region and country,
+// and where its country says so, a street before its number.
+const GRID = 2 ** 26;
+const gridX = (e) => Math.round((e / 360e5) * GRID), gridY = (e) => Math.round((Math.asinh(Math.tan((e / 1e5) * (Math.PI / 180))) / (2 * Math.PI)) * GRID);
+const EIGHT = Object.fromEntries(Object.entries(TABLES).map(([name, rows]) => [name, rows.map((row) => {
+  const f = fieldsOfTable(name, true), at = (k) => f.indexOf(k) + 1, key = row[0].replace(/^00~/, ""), out = [...row];
+  const cellKey = { addrcell: () => key.split("|")[0], addrst: () => key.split("|")[0], local: () => key.split("|")[0], tiers: () => key.split("|")[2] }[name]?.();
+  const [cx, cy] = cellKey ? cellCorner(cellKey) : [0, 0], [gx, gy] = cellKey ? cellCorner(cellKey, true) : [0, 0];
+  const point = (x, y) => [String(gridX(+x + cx) - gx), String(gridY(+y + cy) - gy)];
+  if (name === "addrst") { out[at("numbers")] = row[at("numbers")].split(" ").map((v) => { const [n, x, y] = v.split(","); return [n, ...point(x, y), "w1a;n2b"].join(","); }).join(" "); return out; }
+  [out[at("x")], out[at("y")]] = point(row[at("x")], row[at("y")]);
+  if (at("area")) out[at("area")] = String(8 * +row[at("area")]);
+  if (name === "towns") return [...out.slice(0, 5), "Ontario", "Canada"];
+  if (name.startsWith("addr")) return [...out.slice(0, 4), "w1a", "0", ...out.slice(4)];
+  return out;
+})]));
+EIGHT.local.push([`00~${cell(CAFE)}|zoo cafe`, "Zoo Cafe", "", "amenity=cafe", "2", "0", "Marzahner Chaussee 189", "", ...EIGHT.local[2].slice(8, 10), "0"]);
+
 // The index's files: a table one block (zstd, no dictionary) and one page listing it
 // (gzipped JSON). names-6: its parts as their starts, its lists as their first's offset
 // then each one's first key and length.
@@ -54,19 +73,20 @@ const TABLES = {
 // five; the other tables' rows still name them as written above, "0".)
 function makeIndex(format = "names-5", { wide = false } = {}) {
   const files = new Map(), tables = {};
-  const all = wide ? { ...TABLES, towns: Array.from({ length: 40 }, (_, i) => TABLES.towns[i] ? [TABLES.towns[i][0].padStart(2, "0"), ...TABLES.towns[i].slice(1)] : [i.toString(36).padStart(2, "0"), `Town ${i}`, "hamlet", "0", "0"]) } : TABLES;
+  const like6 = format === "names-6" || format === "names-8", eight = format === "names-8";
+  const all = eight ? EIGHT : wide ? { ...TABLES, towns: Array.from({ length: 40 }, (_, i) => TABLES.towns[i] ? [TABLES.towns[i][0].padStart(2, "0"), ...TABLES.towns[i].slice(1)] : [i.toString(36).padStart(2, "0"), `Town ${i}`, "hamlet", "0", "0"]) } : TABLES;
   for (const [name, rows] of Object.entries(all)) {
     const text = rows.map((r) => r.join("\t")).sort().map((line) => `0\t${line}`).join("\n");
     const block = zstdCompressSync(Buffer.from(text));
     const first = text.split("\t")[1];
-    const six = format === "names-6";
-    const page = gzipSync(JSON.stringify(six ? [0, [first, block.length]] : [[first, 0, block.length]]));
+    const six = like6;
+    const page = (eight ? zstdCompressSync : gzipSync)(JSON.stringify(six ? [0, [first, block.length]] : [[first, 0, block.length]]));
     files.set(`${name}.bin`, Buffer.concat([block, page]));
     tables[name] = six
       ? { starts: [0], rows: rows.length, levels: 1, pages: [block.length, [first, page.length]] }
       : { parts: [{ file: `${name}.bin`, start: 0 }], rows: rows.length, levels: 1, pages: [[first, block.length, page.length]] };
   }
-  const index = { format, kinds: [], areas: [{ id: "00", box: [-180, -90, 180, 90] }], tables };
+  const index = { format, ...(eight ? { cells: true, addrids: true, addrkinds: ["building=yes"] } : {}), kinds: [], areas: [{ id: "00", box: [-180, -90, 180, 90] }], tables };
   return { files, index };
 }
 
@@ -144,6 +164,25 @@ test("a names-6 build (parts as their starts, lists without each offset): the sa
     assert.ok(got.length, typed);
     assert.deepEqual(got, await five.suggest(typed, { near: KITCHENER }), typed);
   }
+});
+
+test("a names-8 build (points on a grid, areas in eighths, more fields, zstd lists): the same suggestions", async () => {
+  const [five, eight] = [geocoder("names-5"), geocoder("names-8")];
+  for (const typed of ["35 dekay st", "dekay st 35", "dekay st 33", "egg fou", "tobermory", "t", "kitchener station", "starbucks pike place", "pike place starbucks"]) {
+    const near = typed === "t" ? TOBERMORY : KITCHENER;
+    const got = await eight.suggest(typed, { near }), want = await five.suggest(typed, { near });
+    assert.ok(got.length, typed);
+    const rest = (all) => all.map(({ lngLat, bbox, ...s }) => s);
+    assert.deepEqual(rest(got), rest(want), typed);
+    // (Their points, to a metre or so: a grid cell is 0.6 m.)
+    got.forEach((s, i) => s.lngLat.forEach((v, k) => assert.ok(Math.abs(v - want[i].lngLat[k]) < 1.5e-5, `${typed}: ${s.lngLat}, not ${want[i].lngLat}`)));
+  }
+});
+
+test("an address written street first, in its country's order: said as written", async () => {
+  const [first] = await geocoder("names-8").suggest("zoo cafe", { near: KITCHENER });
+  assert.equal(first?.label, "Zoo Cafe");
+  assert.match(first.detail, /^Marzahner Chaussee 189/);
 });
 
 test("a station asked for by a word for one, after its town's name or before it", () => {

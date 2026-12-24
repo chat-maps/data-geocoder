@@ -12,8 +12,10 @@ import { zstdDecoder } from "./zstd.js";
 const ZSTD_WASM = new URL("./zstddec.wasm", import.meta.url);
 
 // What a row holds after its key, in order.
-// flags: 1 known to Wikidata, 2 a place pins suggest; area: log2 of its box's m² (0: a point);
-// addr: its house number and street ("1 Austin Terrace"), which tells places of a name apart.
+// flags: 1 known to Wikidata, 2 a place pins suggest; area: log2 of its m² (0: a point; of its
+// box's, before names-8, which writes it in eighths: rowsOf); addr: its house number and
+// street ("1 Austin Terrace"; "Marzahner Chaussee 189" where its country puts the street
+// first), which tells places of a name apart.
 export const NAME_FIELDS = ["name", "also", "kind", "flags", "area", "addr", "where", "x", "y"];
 export const ADDR_FIELDS = ["number", "street", "city", "x", "y"];
 // A cross row's (where two streets meet, keyed "a|b", in order): both as written, its point.
@@ -22,14 +24,18 @@ export const CROSS_FIELDS = ["a", "b", "x", "y"];
 // its id, base 36, as wide as every other's), and a street's numbers in a z10 cell (keyed
 // "10/x/y|dekay street"; "35,120,-40 37,…": each number with its place from the cell's
 // corner). With a towns table, every other table's row has its town's id last ("": none).
-export const TOWN_FIELDS = ["name", "place", "x", "y"];
+// (A newer build's towns say their region and country too.)
+export const TOWN_FIELDS = ["name", "place", "x", "y", "region", "country"];
 export const STREET_FIELDS = ["street", "town", "numbers"];
-/** What a table's rows hold after their key, in order (`towns`: the index has a towns table). */
-export const fieldsOfTable = (table, towns) => {
+/** What a table's rows hold after their key, in order (`towns`: the index has a towns table;
+ *  `ids`: its names rows say which tag and thing they're from; `addrIds`, `addrKinds`: its
+ *  address rows say the things they are, and their kind). */
+export const fieldsOfTable = (table, towns, { ids = false, addrIds = false, addrKinds = false } = {}) => {
   if (table === "towns") return TOWN_FIELDS;
   if (table === "addrst") return STREET_FIELDS;
-  const f = table === "addr" || table === "addrall" || table === "addrcell" ? ADDR_FIELDS : table === "cross" ? CROSS_FIELDS : NAME_FIELDS;
-  return towns ? [...f, "town"] : f;
+  const addr = addrIds || addrKinds ? ["number", "street", "city", "osm", ...(addrKinds ? ["kind"] : []), "x", "y"] : ADDR_FIELDS;
+  const f = table === "addr" || table === "addrall" || table === "addrcell" ? addr : table === "cross" ? CROSS_FIELDS : NAME_FIELDS;
+  return [...f, ...(towns ? ["town"] : []), ...(ids && table === "names" ? ["tag", "osm"] : [])];
 };
 export const BLOCK = 8000; // a block's rows, in characters before compression
 export const PAGE = 1024; // blocks a page lists (and pages a list of pages, above PAGE / 8 pages)
@@ -80,10 +86,17 @@ export const plainStreet = (s) => norm(s).trim();
  *  row leaves out a street that's this. */
 export const keyStreet = (k) => k.replace(/(^|\s)(\S)/gu, (m, a, b) => a + b.toUpperCase());
 
-/** The corner of a map cell ("z/x/y", its west and south), in the rows' units (1e-5°):
- *  the local and top tables' rows hold their places from their cell's corner. */
-export function cellCorner(cell) {
+// A newer index's points (names-7 on: its index.json's `cells`) are cells of the map data's
+// grid, 2^26 a side of the Mercator world, from its middle. As read (rowsOf), every index's
+// are 1e-5°, a grid cell's to 1e-7°.
+const GRID = 2 ** 26;
+const lonOf = (x) => Math.round((x / GRID) * 360e7) / 100;
+const latOf = (y) => Math.round((Math.atan(Math.sinh((2 * Math.PI * y) / GRID)) * 180e7) / Math.PI) / 100;
+/** The corner of a map cell ("z/x/y", its west and south), in the index's units (1e-5°, or
+ *  with `cells` its grid's): the local and top tables' rows hold their places from it. */
+export function cellCorner(cell, cells = false) {
   const [z, x, y] = cell.split("/").map(Number), n = 2 ** z;
+  if (cells) return [(x / n) * GRID - GRID / 2, GRID / 2 - ((y + 1) / n) * GRID];
   return [Math.round((x / n) * 360e5 - 180e5), Math.round((Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n))) * 180e5) / Math.PI)];
 }
 
@@ -153,10 +166,13 @@ export const entriesOf = (list) => {
   let at = list[0];
   return list.slice(1).map(([k, n]) => [k, (at += n) - n, n]);
 };
+// names-6, and those since written as it is: names-7 (points on a grid, `cells`) and names-8
+// (a row's area its real m², in eighths of a power of two).
+const LIKE_SIX = ["names-6", "names-7", "names-8"];
 /** A names-6 index's tables as names-5's: each part's file and start, and its top list's
  *  entries [first key, offset, length] (once: the index, changed, given back). */
 export function namesTables(index) {
-  if (index.format !== "names-6") return index;
+  if (!LIKE_SIX.includes(index.format)) return index;
   for (const [name, t] of Object.entries(index.tables)) {
     if (t.parts) continue;
     let start = 0;
@@ -176,17 +192,18 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
   const res = await fetchFn(`${base}/index.json`);
   if (!res.ok) throw new Error(`names: ${base}/index.json: HTTP ${res.status}`);
   const index = await res.json();
-  if (!["names-4", "names-5", "names-6"].includes(index.format)) throw new Error(`names: ${base}: unknown format ${index.format}`);
+  if (!["names-4", "names-5", ...LIKE_SIX].includes(index.format)) throw new Error(`names: ${base}: unknown format ${index.format}`);
   // (names-6: a table's parts as their starts, each from the one before, and its lists as
   // their first's offset then [first key, length] each: read as names-5's.)
-  const six = index.format === "names-6";
+  const six = LIKE_SIX.includes(index.format), cells = !!index.cells, areaSteps = index.format === "names-8" ? 8 : 1;
   namesTables(index);
   const areas = index.areas || [{ id: "", box: [-180, -90, 180, 90] }];
   const preOf = (id) => (id ? `${id}~` : "");
   const traffic = { bytes: 0, requests: 0 };
   const cache = new Map();
-  const gunzip = async (bytes) => new Response(new Response(bytes).body.pipeThrough(new DecompressionStream("gzip"))).text();
-  const gunzipBytes = async (bytes) => new Uint8Array(await new Response(new Response(bytes).body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  // (Its lists: zstd, or an older build's gzip.)
+  const isZstd = (b) => b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd;
+  const unpack = async (bytes) => isZstd(bytes) ? (await decoder()).decode(bytes) : new Uint8Array(await new Response(new Response(bytes).body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
   // `length` bytes at `offset` of a table, from the part that holds them. Reads asked for
   // together (in one turn of the event loop: each cell's, each area's) are made together:
   // those of a file less than GAP bytes apart in one request.
@@ -241,7 +258,7 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
   const pageOf = (t, [, offset, length]) => {
     const key = `${t.parts[0].file}|${offset}`;
     if (!pages.has(key)) {
-      const p = read(t, offset, length).then(async (b) => { const list = JSON.parse(await gunzip(b)); return six ? entriesOf(list) : list; });
+      const p = read(t, offset, length).then(async (b) => { const list = JSON.parse(new TextDecoder().decode(await unpack(b))); return six ? entriesOf(list) : list; });
       p.catch(() => pages.delete(key)); // (read again when next asked: a failed read isn't kept)
       pages.set(key, p);
     }
@@ -282,7 +299,7 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
     if (!dict) return Promise.resolve(0);
     const key = `${t.parts[0].file}|${dict[0]}`;
     if (!dicts.has(key)) {
-      const p = Promise.all([decoder(), read(t, dict[0], dict[1]).then(gunzipBytes)]).then(([z, bytes]) => z.dictionary(bytes));
+      const p = Promise.all([decoder(), read(t, dict[0], dict[1]).then(unpack)]).then(([z, bytes]) => z.dictionary(bytes));
       p.catch(() => dicts.delete(key));
       dicts.set(key, p);
     }
@@ -293,6 +310,15 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
   // number in index.kinds (base 36), a local or top row's place from its cell's corner,
   // an address's number and street left out when its key says them.
   const kinds = index.kinds || [];
+  const addrKinds = Array.isArray(index.addrkinds) ? index.addrkinds : [];
+  const extra = { ids: !!index.tables.names?.ids, addrIds: !!index.addrids, addrKinds: !!index.addrkinds };
+  // (A row's place, from a corner, as 1e-5°.)
+  const place = (r, [cx, cy] = [0, 0]) => {
+    const x = +r.x + cx, y = +r.y + cy;
+    r.x = String(cells ? lonOf(x) : x); r.y = String(cells ? latOf(y) : y);
+    return r;
+  };
+  const addrKind = (r) => { if (r.kind && !r.kind.includes("=")) r.kind = addrKinds[parseInt(r.kind, 36)]; return r; };
   // (Keys whole, the area's start and all.)
   const rowsOf = async (t, block, fields, table, pre) => {
     const text = await unzstd(t, block);
@@ -308,33 +334,30 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
         const [a, b] = key.slice(pre.length).split("|");
         r.a ||= keyStreet(a);
         r.b ||= keyStreet(b);
-        return r;
+        return place(r);
       }
       if (table === "addrcell") {
         const bar = key.indexOf("|"), sp = key.indexOf(" ", bar);
         r.number ||= key.slice(bar + 1, sp);
         r.street ||= keyStreet(key.slice(sp + 1));
-        const [cx, cy] = cellCorner(key.slice(pre.length, bar));
-        r.x = String(+r.x + cx); r.y = String(+r.y + cy);
-        return r;
+        return place(addrKind(r), cellCorner(key.slice(pre.length, bar), cells));
       }
       if (table === "addrst") {
         r.street ||= keyStreet(key.slice(key.indexOf("|") + 1));
+        if (cells) r.cells = true; // (its numbers' places: streetAddresses)
         return r;
       }
-      if (table === "towns") return r;
+      if (table === "towns") return place(r);
       if (table === "addr" || table === "addrall") {
         const sp = key.indexOf(" ");
         r.number ||= key.slice(pre.length, sp);
         r.street ||= keyStreet(key.slice(sp + 1));
-        return r;
+        return place(addrKind(r));
       }
       if (r.kind && !r.kind.includes("=")) r.kind = kinds[parseInt(r.kind, 36)];
-      if (table === "local" || table === "top" || table === "tiers") {
-        const [cx, cy] = cellCorner(table === "tiers" ? key.slice(key.lastIndexOf("|") + 1) : key.slice(pre.length, key.indexOf("|")));
-        r.x = String(+r.x + cx); r.y = String(+r.y + cy);
-      }
-      return r;
+      if (+r.area) r.area = String(+r.area / areaSteps);
+      const inCell = table === "local" || table === "top" || table === "tiers";
+      return place(r, inCell ? cellCorner(table === "tiers" ? key.slice(key.lastIndexOf("|") + 1) : key.slice(pre.length, key.indexOf("|")), cells) : undefined);
     });
   };
   // The blocks that can hold keys starting with `prefix`: down the lists of a table (its
@@ -382,7 +405,7 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
   async function search(table, prefix, { area, maxBlocks = 64, partial = false } = {}) {
     const t = index.tables[table];
     if (!t) return { rows: [], more: false };
-    const fields = fieldsOfTable(table, !!index.tables.towns);
+    const fields = fieldsOfTable(table, !!index.tables.towns, extra);
     const pre = preOf(areaOf(area)), whole = pre + prefix;
     const blocks = await blocksOf(t, whole);
     const more = blocks.length > maxBlocks;
@@ -422,8 +445,9 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
  *  building, and takes a neighbourhood's outline and its point for one place). */
 export function nameFeature(r) {
   const [k, v] = r.kind ? [r.kind.slice(0, r.kind.indexOf("=")), r.kind.slice(r.kind.indexOf("=") + 1)] : [];
-  const sp = r.addr ? r.addr.indexOf(" ") : -1;
-  const address = sp > 0 ? { "addr:housenumber": r.addr.slice(0, sp), "addr:street": r.addr.slice(sp + 1) } : {};
+  // (Its address as it's written, addr:full; and its number and street, whichever is first.)
+  const [, n1, st1] = /^(\d\S*) (.+)$/.exec(r.addr || "") || [], [, st2, n2] = (!n1 && /^(.+) (\d\S*)$/.exec(r.addr || "")) || [];
+  const address = { ...(r.addr ? { "addr:full": r.addr } : {}), ...(n1 || n2 ? { "addr:housenumber": n1 || n2, "addr:street": st1 || st2 } : {}) };
   const properties = { name: r.name, ...(r.also ? { alt_name: r.also } : {}), ...(k === "route" ? { type: "route" } : {}), ...(k ? { [k]: v } : {}), ...(+r.flags & 1 ? { wikidata: "Q" } : {}), ...address };
   // (Where it is, for a place with no address: "near King Street", worked out when built.)
   // (And its town's id, with a towns table; and how well known it is, its QRank in tenths
@@ -444,13 +468,15 @@ export function addressFeature(r) {
  *  number starts so, "3": 3, 35, 301…), as addr rows. */
 export function streetAddresses(r, number, { prefix = false } = {}) {
   const bar = r.key.indexOf("|");
-  const [cx, cy] = cellCorner(r.key.slice(0, bar));
+  const [cx, cy] = cellCorner(r.key.slice(0, bar), r.cells), at = (x, y) => (r.cells ? [lonOf(x), latOf(y)] : [x, y]).map(String);
   const want = String(number).toLowerCase();
   const out = [];
   for (const it of r.numbers ? r.numbers.split(" ") : []) {
     const [n, dx, dy] = it.split(",");
     const k = n.toLowerCase();
-    if (prefix ? k.startsWith(want) : k === want) out.push({ key: `${n} ${r.key.slice(bar + 1)}`, number: n, street: r.street, x: String(+dx + cx), y: String(+dy + cy), town: r.town });
+    if (prefix ? !k.startsWith(want) : k !== want) continue;
+    const [x, y] = at(+dx + cx, +dy + cy);
+    out.push({ key: `${n} ${r.key.slice(bar + 1)}`, number: n, street: r.street, x, y, town: r.town });
   }
   return out;
 }
