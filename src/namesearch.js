@@ -3,7 +3,7 @@
 // features js/core/pins.js picks among, as from js/core/data.js's queries, but read
 // from a block or two of the index instead of every tile of the area. Each area of the
 // index the map's box touches (js/goblin/names.js areasFor) is searched, side by side.
-import { otherOrdinalLetter } from "./match.js";
+import { streetStarts } from "./match.js";
 import { openNames, nameFeature, addressFeature, streetAddresses, cellsOf, cellOf, likeliest, tierKeys, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
 import { norm } from "./normalize.js";
 
@@ -126,10 +126,6 @@ export function nameSearch(base, options) {
         if (cells) await Promise.all(cells.map((c) => ix.warm("local", `${c}|`, { area, maxPages: 64 })));
       });
     },
-    /** Reads ahead the pages for house number `number`, while its street isn't typed yet. */
-    async warmAddress(number, { bbox, near } = {}) {
-      await inAreas(bbox, near, (ix, area) => ix.warm("addr", `${String(number).toLowerCase()} `, { area, maxPages: 4 }));
-    },
     /** Places called `name`, or with it as words in a longer name ("pin casa loma"), for
      *  js/core/pins.js pinsForName. */
     async named(name, { bbox }) {
@@ -170,19 +166,20 @@ export function nameSearch(base, options) {
       return found;
     },
     /** Places numbered `number`, on any street ("35"): those of the map cell round `near`
-     *  (the addrcell table), and of the box's other cells only if it has too few; for a
-     *  bigger box, or an index with no addrcell, every one of the areas the box touches
-     *  (~160 kB for 35 round Kitchener, ~330 kB for 1). */
+     *  (the addrcell table), and of the box's other cells only if it has too few. Of a
+     *  bigger box, those of the part round `near` (ROUND), then WIDER_ROUND; with too few
+     *  there still (the middle of a province), some of the planet's that are in the box. */
     async numbered(number, { bbox, near }) {
       const said = `${String(number).toLowerCase()} `;
       const ix = await open();
-      const cells = addressCells(ix, bbox, near);
       const inBox = (rows) => rows.map(addressFeature).filter((f) => within(f, bbox));
-      if (!cells) return inBox(await inAreas(bbox, near, async (ix, id) => (await ix.search("addr", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows));
-      const [first, rest] = nearFirst(cells, near);
+      const cells = addressCells(ix, bbox, near);
+      const [first, rest] = cells ? nearFirst(cells, near) : [cellsRound(ix, bbox, near, ROUND), cellsRound(ix, bbox, near, WIDER_ROUND)];
       const found = inBox(await inCells(ix, first, "addrcell", said));
-      if (found.length >= ENOUGH || !rest.length) return found;
-      return [...found, ...inBox(await inCells(ix, rest, "addrcell", said))];
+      if (found.length >= ENOUGH) return found;
+      found.push(...inBox(await inCells(ix, rest.filter((c) => !first.includes(c)), "addrcell", said)));
+      if (found.length >= ENOUGH || cells) return found;
+      return inBox((await ix.search("addrall", said, { area: "", maxBlocks: NAMED_BLOCKS, partial: true })).rows);
     },
     /** Places numbered `number` on a street starting as `street` does, typed street first
      *  ("oudegracht 100"): from the addrst table, a row per street of a map cell with all
@@ -205,23 +202,18 @@ export function nameSearch(base, options) {
       if (found.length >= ENOUGH || !rest.length) return found;
       return [...found, ...(await look(rest))];
     },
-    /** Places numbered `number` on a street starting as `street` does (by its first
-     *  letter: js/core/pins.js addressMatches tells the rest), for "pin 35 dekay": those of
-     *  each area the box touches, which typing the street on reads no more of; for a box
-     *  too big for that (looking further, with none near), the planet's (addrall). */
+    /** Places numbered `number` on a street starting as `street` does, for "pin 35 dekay":
+     *  those of the box's cells (addrcell), by the street's first letter, so typing it on
+     *  reads no more; for a box too big for that (looking further, with none near), the
+     *  planet's (addrall), by its first STREET_LETTERS. js/core/pins.js addressMatches tells
+     *  the rest. */
     async addresses(number, street, { bbox, near }) {
-      const letter = [...plainStreet(street || "")][0];
-      if (!letter) return [];
-      const ix = await open();
-      // (A numbered street: under the other way of writing it too, "2nd" or "second".)
-      const other = otherOrdinalLetter(street);
-      const look = async (l) => {
-        const said = `${String(number).toLowerCase()} ${l}`;
-        return ix.index.tables.addrall && !addressCells(ix, bbox, near)
-          ? (await ix.search("addrall", said, { area: "", maxBlocks: NAMED_BLOCKS, partial: true })).rows
-          : await inAreas(bbox, null, async (ix, id) => (await ix.search("addr", said, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
+      const ix = await open(), cells = addressCells(ix, bbox, near);
+      const look = async (start) => {
+        const said = `${String(number).toLowerCase()} ${start}`;
+        return cells ? inCells(ix, cells, "addrcell", said) : (await ix.search("addrall", said, { area: "", maxBlocks: NAMED_BLOCKS, partial: true })).rows;
       };
-      const rows = (await Promise.all([letter, ...(other && other !== letter ? [other] : [])].map(look))).flat();
+      const rows = (await Promise.all(streetStarts(street || "", cells ? 1 : STREET_LETTERS).map(look))).flat();
       return rows.map(addressFeature).filter((f) => within(f, bbox));
     },
     /** Places numbered `number` on a street starting as `street` does, as far as it's
@@ -252,6 +244,18 @@ const addressCells = (ix, bbox, near) => {
   return cells.length && cells.length <= ADDRESS_CELLS ? cells : null;
 };
 const ADDRESS_CELLS = 16;
+// A bigger box's cells round `near` (in it, or its nearest point): the part of it within
+// `r`° of that.
+const cellsRound = (ix, bbox, near, r) => {
+  if (!ix.index.tables.addrcell || !bbox) return [];
+  const [w, s, e, n] = bbox, [x, y] = near || [(w + e) / 2, (s + n) / 2];
+  const at = [Math.min(e, Math.max(w, x)), Math.min(n, Math.max(s, y))];
+  return boxCells([Math.max(w, at[0] - r), Math.max(s, at[1] - r), Math.min(e, at[0] + r), Math.min(n, at[1] + r)], at, LOCAL_ZOOM);
+};
+const ROUND = 0.35, WIDER_ROUND = 1.2; // (up to 9 cells or so, then 60 or more)
+// How much of a street addrall is read by: by one letter, a common number's rows are more
+// than NAMED_BLOCKS, so some are missed.
+const STREET_LETTERS = 3;
 // A box's cells (nearest `near` first): those within NEAR_KM of it, read first, and the rest,
 // read only if those have too few (fewer than ENOUGH addresses for a number alone,
 // NAMES_ENOUGH places for a name). What's near is likelier what's wanted, and a few cells

@@ -29,8 +29,8 @@ const z10 = `10/${cellOf(TOBERMORY, 10)}`, [, x10, y10] = z10.split("/").map(Num
 // Each table's rows: [key, ...fields], as tools/goblin-rs writes them (sorted, below).
 const TABLES = {
   towns: [["0", "Kitchener", "city", e5(KITCHENER[0]), e5(KITCHENER[1])], ["1", "Waterloo", "city", "-8052040", "4346430"], ["2", "Tobermory", "village", e5(TOBERMORY[0]), e5(TOBERMORY[1])]],
-  addr: [["00~35 dekay street", "", "", "", e5(DEKAY[0]), e5(DEKAY[1]), "0"]],
   addrcell: [[`00~${cell(DEKAY)}|35 dekay street`, "", "", "", ...fromCorner(DEKAY), "0"]],
+  addrall: [["35 dekay street", "", "", "", e5(DEKAY[0]), e5(DEKAY[1]), "0"]],
   addrst: [[`00~${cell(DEKAY)}|dekay street`, "", "0", `33,${fromCorner(DEKAY).map((v) => +v - 30).join(",")} 35,${fromCorner(DEKAY).join(",")}`]],
   // (The village with no Wikidata, its airport with: the airport scores higher.)
   tiers: [
@@ -128,6 +128,14 @@ test("addresses, numbered first or street first, say their town", async () => {
     assert.equal(first?.label, "35 Dekay Street", typed);
     assert.equal(first.detail, "Kitchener", typed);
     assert.deepEqual(Object.keys(first).sort(), ["detail", "label", "lngLat", "text", "type"]);
+  }
+});
+
+test("addresses in a box too big to read cell by cell: a street's, and a number alone", async () => {
+  const bbox = [-90, 40, -70, 50];
+  for (const format of ["names-5", "names-8"]) for (const typed of ["35 dekay st", "35"]) for (const near of [KITCHENER, undefined]) {
+    const [first] = await geocoder(format).suggest(typed, { near, bbox });
+    assert.equal(first?.label, "35 Dekay Street", `${format} ${typed} ${near}`);
   }
 });
 

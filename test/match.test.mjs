@@ -1,7 +1,7 @@
 // Unit tests for src/match.js and the parts of src/index.js that read nothing. Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers, nameSuggestions, otherOrdinalLetter } from "../src/match.js";
+import { addressPrefix, addressMatches, crossingIn, streetKey, houseNumbers, nameSuggestions, streetStarts } from "../src/match.js";
 import { regionOfCode, searchPlaces } from "../src/places.js";
 
 test("an address being typed: its number and as much of the street as there is", () => {
@@ -18,14 +18,23 @@ test("streets compare without case, dots or their usual short forms", () => {
   assert.deepEqual(houseNumbers("404-406"), ["404", "405", "406"]);
 });
 
-test("a numbered street's first letter written the other way, for looking it up", () => {
-  assert.equal(otherOrdinalLetter("second avenue"), "2");
-  assert.equal(otherOrdinalLetter("Twenty-First St"), "2");
-  assert.equal(otherOrdinalLetter("2nd ave"), "s");
-  assert.equal(otherOrdinalLetter("21st street"), "t");
-  assert.equal(otherOrdinalLetter("100th st"), "h");
-  assert.equal(otherOrdinalLetter("dekay street"), null);
-  assert.equal(otherOrdinalLetter("401 highway"), null);
+test("how a street's name may start, each way its first word is written, for looking it up", () => {
+  const starts = (street, expected3, expected1) => {
+    assert.deepEqual(streetStarts(street, 3).sort(), expected3, street);
+    assert.deepEqual(streetStarts(street, 1).sort(), expected1, street);
+  };
+  starts("dekay street", ["dek"], ["d"]);
+  starts("second avenue", ["2nd", "sec"], ["2", "s"]);
+  starts("2nd ave", ["2nd", "sec"], ["2", "s"]);
+  starts("Twenty-First St", ["21s", "twe"], ["2", "t"]);
+  starts("21st street", ["21s", "twe"], ["2", "t"]);
+  starts("100th st", ["100", "hun"], ["1", "h"]);
+  starts("401 highway", ["401"], ["4"]);
+  starts("St. Clair", ["sai", "st ", "str"], ["s"]);
+  starts("north main", ["n m", "nor"], ["n"]);
+  starts("n main", ["n m", "nor"], ["n"]);
+  starts("n", ["n"], ["n"]); // ("nor"'s rows are among them)
+  starts("", [], []);
 });
 
 test("addresses on a street that starts as typed, one each", () => {
