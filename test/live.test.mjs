@@ -58,8 +58,9 @@ test("an address with its town said last, no comma, wherever the map is", async 
   }
 });
 
+// (From 3 letters of its street: so wide a box is read from the planet's address table.)
 test("an address with none nearby: further away", async () => {
-  const s = await first("827 f");
+  const s = await first("827 fai");
   assert.match(s.detail, /km away$/);
 });
 

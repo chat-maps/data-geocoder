@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pins by name or address from a sidecar's name index (js/goblin/names.js, #334): as
-// features js/core/pins.js picks among, as from js/core/data.js's queries, but read
+// features js/map/core/pins.js picks among, as from js/map/core/data.js's queries, but read
 // from a block or two of the index instead of every tile of the area. Each area of the
 // index the map's box touches (js/goblin/names.js areasFor) is searched, side by side.
-import { openNames, nameFeature, addressFeature, cellsOf, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
+import { openNames, nameFeature, addressFeature, cellsOf, likeliest, tierKeys, boxCells, plainStreet, LOCAL_ZOOM, LOCAL_MAX, NAMED_BLOCKS } from "./names.js";
 import { norm } from "./normalize.js";
+import { inArea } from "./area.js";
 
-// Whether a feature from the index is in the box, by its point (a square's middle).
-const within = (f, bbox) => {
+// Whether a feature from the index is in the box and the area, by its point (a square's middle).
+const within = (f, bbox, area) => {
   const [x, y] = f.point || f.geometry.coordinates;
-  return !bbox || (x >= bbox[0] && x <= bbox[2] && y >= bbox[1] && y <= bbox[3]);
+  return (!bbox || (x >= bbox[0] && x <= bbox[2] && y >= bbox[1] && y <= bbox[3])) && (!area || inArea([x, y], area));
 };
 
 /** The index at `base`, opened when first asked. */
@@ -24,17 +25,19 @@ export function nameSearch(base, options) {
   return {
     /** What's read so far: { bytes, requests }. */
     traffic: async () => (await open()).traffic,
-    /** Places to suggest for "pin <typed>" (js/core/pins.js nameSuggestions picks among
+    /** Places to suggest for "pin <typed>" (js/map/core/pins.js nameSuggestions picks among
      *  them): in a town or a city, every place of the area whose name has a word starting
      *  so (from the local table, by its map cells), so that typing on never finds more; in
      *  a bigger area, or a cell with too many to read, the likeliest (the top table). From two
    *  letters ("td"); at two, none if there are too many to read (the top table's are by three). */
-    async like(typed, { bbox, near }) {
+    async like(typed, { bbox, area = null, near }) {
       const q = norm(typed).trim();
       const n = [...q].length;
       if (n < 2) return [];
+      let tiers = null;
       const rows = await inAreas(bbox, near, async (ix, id) => {
-        const top = async () => (await Promise.all(cellsOf(bbox, near).map((c) => ix.search("top", `${c}|${[...q].slice(0, 3).join("")}`, { area: id })))).flatMap((r) => r.rows).filter((x) => nameKeysStartingWith(x, q));
+        // (The tiers table's, every area's as one, read once for all of them.)
+        const top = async () => (ix.index.tables.tiers ? (tiers ||= likeliest(ix, cellsOf(bbox, near), q)) : likeliest(ix, cellsOf(bbox, near), q, { area: id })).then((rows) => rows.filter((x) => nameKeysStartingWith(x, q)));
         const cells = localCells(ix, bbox, near);
         if (cells) {
           const found = await Promise.all(cells.map((c) => ix.search("local", `${c}|${q}`, { area: id, maxBlocks: LOCAL_BLOCKS })));
@@ -45,7 +48,7 @@ export function nameSearch(base, options) {
         const [all, likely] = await Promise.all([ix.search("names", q, { area: id }), n === 3 ? top() : null]);
         return !all.more ? all.rows : n < 3 ? [] : likely || (await top());
       });
-      return rows.filter((r) => +r.flags & 2).map(nameFeature).filter((f) => within(f, bbox));
+      return [...new Set(rows)].filter((r) => +r.flags & 2).map(nameFeature).filter((f) => within(f, bbox, area));
     },
     /** Reads ahead what like() will want, while "pin <typed>" is short of 3 letters: the
      *  pages for it, and at two letters every place of the area's cells starting so (if not
@@ -56,7 +59,7 @@ export function nameSearch(base, options) {
       if (n >= 3) return;
       await inAreas(bbox, near, async (ix, area) => {
         const cells = localCells(ix, bbox, near);
-        if (!cells) return void (n && (await Promise.all([ix.warm("names", q, { area }), ...cellsOf(bbox, near).map((c) => ix.warm("top", `${c}|${q}`, { area, maxPages: 2 }))])));
+        if (!cells) return void (n && (await Promise.all([ix.warm("names", q, { area }), ...(ix.index.tables.tiers ? tierKeys(cellsOf(bbox, near), q).map((k) => ix.warm("tiers", k, { area: "", maxPages: 2 })) : cellsOf(bbox, near).map((c) => ix.warm("top", `${c}|${q}`, { area, maxPages: 2 })))])));
         if (n === 2) await Promise.all(cells.map((c) => ix.search("local", `${c}|${q}`, { area, maxBlocks: LOCAL_BLOCKS })));
         else await Promise.all(cells.map((c) => ix.warm("local", `${c}|${q}`, { area, maxPages: 64 })));
       });
@@ -70,33 +73,51 @@ export function nameSearch(base, options) {
     },
     /** Reads ahead the pages for house number `number`, while its street isn't typed yet. */
     async warmAddress(number, { bbox, near } = {}) {
-      await inAreas(bbox, near, (ix, area) => ix.warm("addr", `${String(number).toLowerCase()} `, { area, maxPages: 4 }));
+      const n = String(number).toLowerCase(), ix = await open(), cells = addressCells(ix, bbox, near);
+      if (cells) await inAreas(bbox, near, (ix, area) => Promise.all(cells.map((c) => ix.warm("addrcell", `${c}|${n} `, { area, maxPages: 4 }))));
+      else if (ix.index.tables.addrall) await ix.warm("addrall", `${n} `, { area: "", maxPages: 4 });
+      else await inAreas(bbox, near, (ix, area) => ix.warm("addr", `${n} `, { area, maxPages: 4 }));
     },
+    /** How much of a street "pin <number> <street>" reads by (addresses' rows start so; the
+     *  rest is told apart from them): its first letter in a box of at most ADDR_CELLS cells,
+     *  else its first STREET_LETTERS (null: fewer said). */
+    addressStart: (street, bbox) => addressStart(street, bbox),
     /** Places called `name`, or with it as words in a longer name ("pin casa loma"), for
-     *  js/core/pins.js pinsForName. */
-    async named(name, { bbox }) {
+     *  js/map/core/pins.js pinsForName. */
+    async named(name, { bbox, area = null }) {
       const q = norm(name).trim();
       if (!q) return [];
       const rows = await inAreas(bbox, null, async (ix, id) => (await ix.search("names", q, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
-      return rows.filter((r) => r.key === q || r.key.startsWith(`${q} `)).map(nameFeature).filter((f) => within(f, bbox));
+      return rows.filter((r) => r.key === q || r.key.startsWith(`${q} `)).map(nameFeature).filter((f) => within(f, bbox, area));
     },
     /** Where two streets meet ("pin king and university", #350): points where a street whose
      *  words start as `a`'s do ("king st n": King Street North) meets one whose words start
      *  as `b`'s, a feature a point, called "A & B" in the order said. `best`: only those with
      *  the most words said whole ("king and queen": King Street & Queen Street, not
      *  Kingsway Crescent & Queensway Drive, if there's one). With `b` short of two letters
-     *  ("pin king and", "king and q"), only those whose row has `a`'s first: not all of
-     *  them, but read without reading every street of a letter. */
-    async crossings(a, b, { bbox, best = false }) {
+     *  ("pin king and", "king and q"), those of `a`'s: with an index built both ways round
+     *  (#575), all of them; before, only those whose row has `a`'s first, but read without
+     *  reading every street of a letter. */
+    async crossings(a, b, { bbox, area = null, best = false }) {
       const p = norm(a).trim(), q = norm(b).trim();
       if (!p) return [];
-      // A pair is one row, its names in order (js/goblin/names.js CROSS_FIELDS): under the
-      // first word of the one said first in order, so the other is the row's second; unless
-      // one's first word starts the other's, when either can be first: under the shorter.
+      // A pair is a row, its names in order (js/goblin/names.js CROSS_FIELDS), keyed by the
+      // first's. Built both ways round (index.json's cross both, #575): under either's first
+      // word, so the one with less to read (or with the second short, the first's: every
+      // crossing it has). Before: once, under the first word of the one first in order, so
+      // the other is the row's second; unless one's first word starts the other's, when
+      // either can be first: under the shorter (and with the second short, only those whose
+      // row has the first's first).
       const [p1, q1] = [p.split(" ")[0], q.split(" ")[0]];
       const short = [...q1].length < 2;
-      const under = short ? p1 : p1.startsWith(q1) ? q1 : q1.startsWith(p1) ? p1 : p1 < q1 ? p1 : q1;
-      const rows = await inAreas(bbox, null, async (ix, id) => (await ix.search("cross", under, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
+      const once = short ? p1 : p1.startsWith(q1) ? q1 : q1.startsWith(p1) ? p1 : p1 < q1 ? p1 : q1;
+      const underFor = async (ix, id) => {
+        if (!ix.index.tables.cross?.both) return once;
+        if (short) return p1;
+        const [bp, bq] = await Promise.all([p1, q1].map((w) => ix.plan("cross", w, { area: id })));
+        return bq.bytes < bp.bytes ? q1 : p1;
+      };
+      const rows = await inAreas(bbox, null, async (ix, id) => (await ix.search("cross", await underFor(ix, id), { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
       const byPoint = new Map();
       for (const r of rows) {
         const [ka, kb] = r.key.split("|");
@@ -105,22 +126,45 @@ export function nameSearch(base, options) {
         const fit = [[ab, `${r.a} & ${r.b}`], [ba, `${r.b} & ${r.a}`]].filter(([[x, y]]) => x >= 0 && y >= 0).sort((m, n) => n[0][0] + n[0][1] - (m[0][0] + m[0][1]))[0];
         if (!fit) continue;
         const score = fit[0][0] + fit[0][1], at = `${r.x},${r.y}`;
-        if (!byPoint.has(at) || byPoint.get(at).score < score) byPoint.set(at, { score, name: fit[1], x: +r.x / 1e5, y: +r.y / 1e5 });
+        if (!byPoint.has(at) || byPoint.get(at).score < score) byPoint.set(at, { score, name: fit[1], x: +r.x / 1e7, y: +r.y / 1e7 });
       }
-      let found = [...byPoint.values()].map((c) => ({ type: "Feature", properties: { name: c.name }, score: c.score, geometry: { type: "Point", coordinates: [c.x, c.y] } })).filter((f) => within(f, bbox));
+      let found = [...byPoint.values()].map((c) => ({ type: "Feature", properties: { name: c.name }, score: c.score, geometry: { type: "Point", coordinates: [c.x, c.y] } })).filter((f) => within(f, bbox, area));
       if (best) { const top = Math.max(...found.map((f) => f.score)); found = found.filter((f) => f.score === top); }
       return found;
     },
     /** Places numbered `number` on a street starting as `street` does (by its first
-     *  letter: js/core/pins.js addressMatches tells the rest), for "pin 35 dekay". */
-    async addresses(number, street, { bbox }) {
-      const letter = [...plainStreet(street || "")][0];
-      if (!letter) return [];
-      const rows = await inAreas(bbox, null, async (ix, id) => (await ix.search("addr", `${String(number).toLowerCase()} ${letter}`, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
-      return rows.map(addressFeature).filter((f) => within(f, bbox));
+     *  letter: js/map/core/pins.js addressMatches tells the rest), for "pin 35 dekay". */
+    async addresses(number, street, { bbox, area = null }) {
+      const n = String(number).toLowerCase(), start = addressStart(street, bbox);
+      if (!start) return [];
+      const ix = await open(), cells = addressCells(ix, bbox);
+      // A box's addresses by its cells (addrcell); a bigger one's, the planet's (addrall),
+      // with a few letters of the street. (An index without them: each area's, addr.)
+      const rows = cells ? await inAreas(bbox, null, async (ix, id) => (await Promise.all(cells.map((c) => ix.search("addrcell", `${c}|${n} ${start}`, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })))).flatMap((r) => r.rows))
+        : ix.index.tables.addrall ? (await ix.search("addrall", `${n} ${start}`, { area: "", maxBlocks: NAMED_BLOCKS, partial: true })).rows
+        : await inAreas(bbox, null, async (ix, id) => (await ix.search("addr", `${n} ${start}`, { area: id, maxBlocks: NAMED_BLOCKS, partial: true })).rows);
+      return rows.map(addressFeature).filter((f) => within(f, bbox, area));
     },
   };
 }
+
+// The most z10 cells a box's addresses are read by (addrcell, each cell's): a city's few
+// (a few kB), up to a region's (~250 km across: some hundreds of kB). A bigger box's are the
+// planet's (addrall), once STREET_LETTERS of the street are said: "1 m" is 3.9 MB of them,
+// "1 mai" 92 kB.
+export const ADDR_CELLS = 64, STREET_LETTERS = 3;
+const boxCellsOf = (bbox, near) => boxCells(bbox, near || [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2], LOCAL_ZOOM);
+const addressStart = (street, bbox) => {
+  const s = [...plainStreet(street || "")];
+  const want = bbox && boxCellsOf(bbox).length <= ADDR_CELLS ? 1 : STREET_LETTERS;
+  return s.length >= want ? s.slice(0, want).join("") : null;
+};
+// A box's cells in the addrcell table, if it has one and the box isn't too big for it.
+const addressCells = (ix, bbox, near) => {
+  if (!ix.index.tables.addrcell || !bbox) return null;
+  const cells = boxCellsOf(bbox, near);
+  return cells.length <= ADDR_CELLS ? cells : null;
+};
 
 // An area's cells in the local table, if it has one and the area isn't too big for it.
 const localCells = (ix, bbox, near) => {
@@ -129,7 +173,8 @@ const localCells = (ix, bbox, near) => {
   return cells.length && cells.length <= LOCAL_MAX ? cells : null;
 };
 // The most blocks read of a cell for what's typed (~2.5 kB each): more, and it's top's best instead.
-const LOCAL_BLOCKS = 24;
+// (goblin-rs names builds the tiers' z10 and z12 cells only for those: names.rs LOCAL_BLOCKS.)
+export const LOCAL_BLOCKS = 24;
 
 // Whether a name's words start as those said do, each ("king st n": "king street north"): how
 // many of them are the word whole (-1: they don't start so).
