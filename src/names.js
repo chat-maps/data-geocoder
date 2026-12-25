@@ -166,9 +166,17 @@ export const entriesOf = (list) => {
   let at = list[0];
   return list.slice(1).map(([k, n]) => [k, (at += n) - n, n]);
 };
+// The blocks a search's maxBlocks counts: names-8's, of about BLOCK_UNIT characters. An index
+// says its own (names-9's index.json `block`: 32000), and a search reads as many characters'
+// worth of its blocks, so the limits the callers give reach as far in either. (But two at
+// least, if asked for two: a key that starts a block may end the one before.) As the
+// website's js/goblin/names.js.
+export const BLOCK_UNIT = 8000;
+export const blocksFor = (index, maxBlocks) => (maxBlocks === Infinity ? Infinity : Math.max(Math.min(maxBlocks, 2), Math.ceil((maxBlocks * BLOCK_UNIT) / (index.block || BLOCK_UNIT))));
 // names-6, and those since written as it is: names-7 (points on a grid, `cells`) and names-8
-// (a row's area its real m², in eighths of a power of two).
-const LIKE_SIX = ["names-6", "names-7", "names-8"];
+// (a row's area its real m², in eighths of a power of two), and names-9 (names-8's, its
+// blocks about 32 KB: blocksFor).
+const LIKE_SIX = ["names-6", "names-7", "names-8", "names-9"];
 /** A names-6 index's tables as names-5's: each part's file and start, and its top list's
  *  entries [first key, offset, length] (once: the index, changed, given back). */
 export function namesTables(index) {
@@ -195,7 +203,7 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
   if (!["names-4", "names-5", ...LIKE_SIX].includes(index.format)) throw new Error(`names: ${base}: unknown format ${index.format}`);
   // (names-6: a table's parts as their starts, each from the one before, and its lists as
   // their first's offset then [first key, length] each: read as names-5's.)
-  const six = LIKE_SIX.includes(index.format), cells = !!index.cells, areaSteps = index.format === "names-8" ? 8 : 1;
+  const six = LIKE_SIX.includes(index.format), cells = !!index.cells, areaSteps = index.format === "names-8" || index.format === "names-9" ? 8 : 1;
   namesTables(index);
   const areas = index.areas || [{ id: "", box: [-180, -90, 180, 90] }];
   const preOf = (id) => (id ? `${id}~` : "");
@@ -402,7 +410,8 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
     return areas.filter(({ box: [w, s, e, n] }) => w <= bbox[2] && e >= bbox[0] && s <= bbox[3] && n >= bbox[1]).sort((a, b) => off(a.box) - off(b.box)).slice(0, AREA_MAX).map((a) => a.id);
   };
   // (With more than maxBlocks blocks to read: none of them, unless `partial`, the first maxBlocks.)
-  async function search(table, prefix, { area, maxBlocks = 64, partial = false } = {}) {
+  async function search(table, prefix, { area, maxBlocks: asked = 64, partial = false } = {}) {
+    const maxBlocks = blocksFor(index, asked);
     const t = index.tables[table];
     if (!t) return { rows: [], more: false };
     const fields = fieldsOfTable(table, !!index.tables.towns, extra);
