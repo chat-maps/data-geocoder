@@ -34,7 +34,7 @@ export const fieldsOfTable = (table, towns, { ids = false, addrIds = false, addr
   if (table === "towns") return TOWN_FIELDS;
   if (table === "addrst") return STREET_FIELDS;
   const addr = addrIds || addrKinds ? ["number", "street", "city", "osm", ...(addrKinds ? ["kind"] : []), "x", "y"] : ADDR_FIELDS;
-  const f = table === "addr" || table === "addrall" || table === "addrcell" ? addr : table === "cross" ? CROSS_FIELDS : NAME_FIELDS;
+  const f = table === "addrall" || table === "addrcell" ? addr : table === "cross" ? CROSS_FIELDS : NAME_FIELDS;
   return [...f, ...(towns ? ["town"] : []), ...(ids && table === "names" ? ["tag", "osm"] : [])];
 };
 export const BLOCK = 8000; // a block's rows, in characters before compression
@@ -348,7 +348,7 @@ export async function openNames(base, { fetch: fetchFn = globalThis.fetch } = {}
         return r;
       }
       if (table === "towns") return place(r);
-      if (table === "addr" || table === "addrall") {
+      if (table === "addrall") {
         const sp = key.indexOf(" ");
         r.number ||= key.slice(pre.length, sp);
         r.street ||= keyStreet(key.slice(sp + 1));
