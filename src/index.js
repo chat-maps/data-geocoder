@@ -11,7 +11,7 @@ import { addressPrefix, addressMatches, crossingIn, crossingPins, nameSuggestion
 export { searchPlaces, PLACES };
 
 /** The name index of the planet build of 2026-12-24. */
-export const NAMES = "https://files.furfle.com/site/goblin/planet-names-20261225a";
+export const NAMES = "https://files.furfle.com/site/goblin/planet-names-20261225b";
 
 // How far round `near` to look, with no box given: about 20 km.
 const AROUND = 0.18;
